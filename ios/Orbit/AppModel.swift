@@ -31,7 +31,7 @@ final class AppModel: ObservableObject {
     }
 
     var myId: String { client.myId() }
-    static func nowMs() -> UInt64 { UInt64(Date().timeIntervalSince1970 * 1000) }
+    nonisolated static func nowMs() -> UInt64 { UInt64(Date().timeIntervalSince1970 * 1000) }
 
     func refresh() {
         circles = client.circles()
