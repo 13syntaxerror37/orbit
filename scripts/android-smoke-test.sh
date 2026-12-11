@@ -44,7 +44,7 @@ adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml smoke/2-mai
 adb shell pidof app.orbit || fail "app died after setup"
 grep -q "Sharing" smoke/2-main.xml || fail "main screen not shown"
 
-# 3. Create a circle through the UI: tap "Circles", type a name, tap Create.
+# 3. Create a circle through the UI: empty state button, type a name, tap Create.
 tap() { # tap the centre of the first node whose text matches $1
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null
   b=$(python3 - "$1" <<'PY'
@@ -58,10 +58,12 @@ PY
   adb shell input tap $b
   sleep 2
 }
-tap "Circles"
+tap "Create or join"
+tap "New circle name, or paste an invite"
 adb shell input text "Family"
 sleep 1
-tap "Create / Join"
+adb exec-out screencap -p > smoke/3a-create-sheet.png
+tap "Create circle"
 sleep 5
 adb exec-out screencap -p > smoke/3-circle.png
 adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml smoke/3-circle.xml

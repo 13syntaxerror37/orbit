@@ -58,21 +58,26 @@ struct SetupView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                Text("Welcome to Orbit").font(.largeTitle).bold()
-                Text("Orbit shares your location only with circles you choose to join. You'll always see when you're sharing, and you can pause or leave at any time.")
-            }
-            Section("You") { TextField("Your name", text: $name) }
-            Section {
-                TextField("Relay address (http://…onion)", text: $relay)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-            } header: { Text("Relay") } footer: { Text("Everyone in a circle must use the same relay.") }
+        VStack(alignment: .leading, spacing: 14) {
+            Image(systemName: "location.fill").font(.system(size: 30, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 64, height: 64).background(RoundedRectangle(cornerRadius: 22).fill(OrbitStyle.accent))
+                .padding(.bottom, 8)
+            Text("Welcome to Orbit").font(.largeTitle.bold())
+            Text("Share your location privately with the people you choose. End-to-end encrypted and routed through Tor. You'll always see when you're sharing, and you can pause any time.")
+                .foregroundStyle(.secondary)
+            TextField("Your name", text: $name).textFieldStyle(RoundedFieldStyle()).padding(.top, 12)
+            TextField("Relay address (http://…onion)", text: $relay).textFieldStyle(RoundedFieldStyle())
+                .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+            Text("Everyone in a circle uses the same relay. It only stores encrypted data it can't read.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Spacer()
             Button("Continue") {
                 UserDefaults.standard.set(name.trimmingCharacters(in: .whitespaces), forKey: "displayName")
                 UserDefaults.standard.set(relay.trimmingCharacters(in: .whitespaces), forKey: "relay")
                 done()
-            }.disabled(!valid)
+            }
+            .buttonStyle(PillButtonStyle(color: valid ? OrbitStyle.accent : .gray.opacity(0.5))).disabled(!valid)
         }
+        .padding(.horizontal, 28).padding(.vertical, 40)
     }
 }

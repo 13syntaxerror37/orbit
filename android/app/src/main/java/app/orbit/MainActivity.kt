@@ -6,20 +6,41 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -30,6 +51,7 @@ import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.MapTileProviderArray
 import org.osmdroid.tileprovider.modules.MapTileModuleProviderBase
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import uniffi.orbit.CircleSummary
@@ -48,10 +70,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         Configuration.getInstance().userAgentValue = "orbit" // osmdroid never fetches by itself here
         val invite = intent?.data?.toString()?.takeIf { it.startsWith("orbit1:") }
         setContent {
-            MaterialTheme {
+            OrbitTheme {
                 var configured by remember { mutableStateOf(OrbitApp.isConfigured(this)) }
                 if (configured) {
                     LaunchedEffect(Unit) { invite?.let { io { app.client.joinCircle(it, now()) } } }
@@ -78,9 +101,13 @@ class MainActivity : ComponentActivity() {
 
     private fun io(block: suspend () -> Unit) = lifecycleScope.launch(Dispatchers.IO) {
         try { block() } catch (e: Exception) {
-            withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, e.message ?: "Error", Toast.LENGTH_LONG).show() }
+            withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, e.message ?: "Something went wrong", Toast.LENGTH_LONG).show() }
         }
     }
+
+    private fun syncNow() = app.events.publish(this, app.client.sync(now()))
+
+    // ---------------------------------------------------------------- setup
 
     /** First launch: who you are and which relay your circle uses. */
     @Composable
@@ -90,23 +117,60 @@ class MainActivity : ComponentActivity() {
         val valid = name.isNotBlank() &&
             (Regex("^http://[a-z2-7]{56}\\.onion(:\\d+)?/?$").matches(relay.trim()) ||
                 Regex("^http://(127\\.0\\.0\\.1|localhost|10\\.0\\.2\\.2):\\d+/?$").matches(relay.trim()))
-        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Welcome to Orbit", style = MaterialTheme.typography.headlineMedium)
-            Text("Orbit shares your location only with circles you choose to join. You'll always see when you're sharing, and you can pause or leave at any time.")
-            OutlinedTextField(name, { name = it }, label = { Text("Your name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(relay, { relay = it }, label = { Text("Relay address (http://…onion)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Text("Everyone in a circle must use the same relay. For local testing on the emulator you can use http://10.0.2.2:8080.", style = MaterialTheme.typography.bodySmall)
-            Button(onClick = { OrbitApp.saveSetup(this@MainActivity, name.trim(), relay.trim().removeSuffix("/")); done() }, enabled = valid) { Text("Continue") }
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(
+                Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 28.dp, vertical = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    Modifier.size(64.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.LocationOn, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
+                Spacer(Modifier.height(8.dp))
+                Text("Welcome to Orbit", fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Share your location privately with the people you choose. End-to-end encrypted and routed through Tor. You'll always see when you're sharing, and you can pause any time.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                RoundedField(name, { name = it }, "Your name")
+                RoundedField(relay, { relay = it }, "Relay address (http://…onion)")
+                Text(
+                    "Everyone in a circle uses the same relay. It only stores encrypted data it can't read.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.weight(1f))
+                PillButton("Continue", Modifier.fillMaxWidth(), enabled = valid) {
+                    OrbitApp.saveSetup(this@MainActivity, name.trim(), relay.trim().removeSuffix("/")); done()
+                }
+            }
         }
     }
 
+    @Composable
+    private fun RoundedField(value: String, onChange: (String) -> Unit, label: String) {
+        OutlinedTextField(
+            value, onChange, label = { Text(label) }, singleLine = true,
+            shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(),
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            ),
+        )
+    }
+
+    // ---------------------------------------------------------------- main
+
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun OrbitScreen() {
         val circles by app.events.circles.collectAsState()
         var selected by remember { mutableIntStateOf(0) }
         var sharing by remember { mutableStateOf<SharingState>(SharingState.Sharing) }
         var sos by remember { mutableStateOf(false) }
-        var dialog by remember { mutableStateOf<String?>(null) }
+        var sheet by remember { mutableStateOf<String?>(null) }
+        var focus by remember { mutableStateOf<Member?>(null) }
         LaunchedEffect(Unit) {
             withContext(Dispatchers.IO) {
                 app.events.circles.value = app.client.circles()
@@ -115,100 +179,230 @@ class MainActivity : ComponentActivity() {
             permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.POST_NOTIFICATIONS))
         }
         val circle = circles.getOrNull(selected)
+        val paused = sharing is SharingState.Paused
+        val scaffold = rememberBottomSheetScaffoldState()
 
-        Column(Modifier.fillMaxSize()) {
-            // Always-visible sharing status (consent indicator).
-            val paused = sharing is SharingState.Paused
-            Row(
-                Modifier.fillMaxWidth().background(if (paused) Color(0xFF6B6B6B) else Color(0xFF1B7F5B)).padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(if (paused) "Sharing paused" else "Sharing your location with ${circles.size} circle(s)", color = Color.White, modifier = Modifier.weight(1f))
-                TextButton(onClick = {
-                    io {
-                        if (paused) app.client.resumeSharing() else app.client.pauseSharing(null)
-                        sharing = app.client.sharingState(); app.events.publish(this@MainActivity, app.client.sync(now()))
+        BottomSheetScaffold(
+            scaffoldState = scaffold,
+            sheetPeekHeight = 300.dp,
+            sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            sheetContainerColor = MaterialTheme.colorScheme.surface,
+            sheetShadowElevation = 12.dp,
+            sheetContent = {
+                SheetContent(circle, sos,
+                    onFocus = { focus = it },
+                    onCheckIn = { circle?.let { c -> io { app.client.checkIn(c.id, "I'm here"); syncNow() } } },
+                    onPlaces = { sheet = "places" },
+                    onInvite = { sheet = "circles" },
+                    onSos = { io { if (sos) app.client.cancelSos() else app.client.startSos(""); sos = app.client.sosActive(); syncNow() } },
+                )
+            },
+        ) { inner ->
+            Box(Modifier.fillMaxSize().padding(bottom = inner.calculateBottomPadding() - 24.dp)) {
+                OrbitMap(circle, focus)
+                // Floating top bar: circle switcher + always-visible sharing status.
+                Column(
+                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CirclePill(circle?.name ?: "No circle yet") { sheet = "circles" }
+                        Spacer(Modifier.weight(1f))
+                        SharingPill(paused) {
+                            io {
+                                if (paused) app.client.resumeSharing() else app.client.pauseSharing(null)
+                                sharing = app.client.sharingState(); syncNow()
+                            }
+                        }
                     }
-                }) { Text(if (paused) "Resume" else "Pause", color = Color.White) }
-            }
-
-            if (circles.size > 1) {
-                ScrollableTabRow(selectedTabIndex = selected) {
-                    circles.forEachIndexed { i, c -> Tab(selected = i == selected, onClick = { selected = i }, text = { Text(c.name) }) }
+                    if (circles.size > 1) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(circles.size) { i ->
+                                FilterChip(
+                                    selected = i == selected, onClick = { selected = i; focus = null },
+                                    label = { Text(circles[i].name) }, shape = CircleShape,
+                                )
+                            }
+                        }
+                    }
                 }
-            }
-
-            Box(Modifier.weight(1f)) { OrbitMap(circle) }
-
-            LazyColumn(Modifier.heightIn(max = 260.dp)) {
-                items(circle?.members ?: emptyList(), key = { it.id }) { m -> MemberRow(circle!!, m) }
-            }
-
-            Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                OutlinedButton(onClick = { circle?.let { c -> io { app.client.checkIn(c.id, "I'm here"); app.client.sync(now()) } } }, enabled = circle != null) { Text("Check in") }
-                OutlinedButton(onClick = { dialog = "circle" }) { Text("Circles") }
-                OutlinedButton(onClick = { dialog = "place" }, enabled = circle != null) { Text("Places") }
-                // SOS: long-press only, to avoid pocket triggers.
-                Box(
-                    Modifier.size(56.dp).background(if (sos) Color.Black else Color(0xFFD32F2F), CircleShape)
-                        .pointerInput(sos) {
-                            detectTapGestures(onLongPress = {
-                                io {
-                                    if (sos) app.client.cancelSos() else app.client.startSos("")
-                                    sos = app.client.sosActive(); app.client.sync(now())
-                                }
-                            })
-                        },
-                    contentAlignment = Alignment.Center,
-                ) { Text(if (sos) "STOP" else "SOS", color = Color.White) }
             }
         }
 
-        when (dialog) {
-            "circle" -> CircleDialog(circle) { dialog = null }
-            "place" -> circle?.let { PlaceDialog(it) { dialog = null } }
+        when (sheet) {
+            "circles" -> CirclesSheet(circle) { sheet = null }
+            "places" -> circle?.let { PlacesSheet(it) { sheet = null } }
         }
     }
 
     @Composable
-    private fun MemberRow(c: CircleSummary, m: Member) {
+    private fun SheetContent(
+        circle: CircleSummary?, sos: Boolean,
+        onFocus: (Member) -> Unit, onCheckIn: () -> Unit, onPlaces: () -> Unit, onInvite: () -> Unit, onSos: () -> Unit,
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp)) {
+            // Quick actions: round icon buttons with labels.
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                RoundAction(Icons.Filled.CheckCircle, "Check in", enabled = circle != null, onClick = onCheckIn)
+                RoundAction(Icons.Filled.Place, "Places", enabled = circle != null, onClick = onPlaces)
+                RoundAction(Icons.Filled.Add, "Invite", onClick = onInvite)
+                SosButton(sos, onSos)
+            }
+            if (circle == null) {
+                EmptyState(onInvite)
+            } else {
+                Text("${circle.members.size} in ${circle.name}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                    items(circle.members, key = { it.id }) { m -> MemberCard(circle, m) { onFocus(m) } }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun EmptyState(onStart: () -> Unit) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Start your first circle", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("Create one for family or friends, or join with an invite.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(16.dp))
+            PillButton("Create or join", onClick = onStart)
+        }
+    }
+
+    @Composable
+    private fun MemberCard(c: CircleSummary, m: Member, onClick: () -> Unit) {
         val me = m.id == app.client.myId()
         val place = c.places.firstOrNull { it.id == m.atPlace }?.name
+        val paused = m.sharing is SharingState.Paused
         val status = when {
             m.sosActive -> "SOS active"
-            m.sharing is SharingState.Paused -> "Paused sharing"
-            place != null -> "At $place"
+            paused -> "Paused sharing"
+            place != null -> "At $place · ${ago(m.lastSeenMs)}"
             m.lastFix != null -> "Updated ${ago(m.lastSeenMs)}"
-            else -> "No location yet"
+            else -> "Waiting for location"
         }
-        ListItem(
-            headlineContent = { Text(if (me) "${m.displayName} (you)" else m.displayName) },
-            supportingContent = { Text(status) },
-            trailingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    m.batteryPct?.let { Text("$it%  ") }
-                    if (!me) {
-                        TextButton(onClick = { io { app.client.requestLive(c.id, m.id, now()); app.client.sync(now()) } }) { Text("Live") }
-                        TextButton(onClick = { io { app.client.ringMember(c.id, m.id); app.client.sync(now()) } }) { Text("Ring") }
-                    }
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = if (m.sosActive) OrbitColors.Sos.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).clickable(onClick = onClick),
+        ) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(m, paused)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (me) "${m.displayName} (you)" else m.displayName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = if (m.sosActive) OrbitColors.Sos else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            },
-        )
+                m.batteryPct?.let { BatteryChip(it.toInt()) }
+                if (!me) {
+                    Spacer(Modifier.width(6.dp))
+                    SmallRound(Icons.Filled.PlayArrow, "Live") { io { app.client.requestLive(c.id, m.id, now()); syncNow() } }
+                    Spacer(Modifier.width(6.dp))
+                    SmallRound(Icons.Filled.Notifications, "Ring") { io { app.client.ringMember(c.id, m.id); syncNow() } }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Avatar(m: Member, paused: Boolean) {
+        val color = when { m.sosActive -> OrbitColors.Sos; paused -> OrbitColors.Paused; else -> OrbitColors.forId(m.id) }
+        Box(Modifier.size(44.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+            Text(AvatarMarker.initials(m.displayName), color = Color.White, fontWeight = FontWeight.Bold)
+        }
+    }
+
+    @Composable
+    private fun BatteryChip(pct: Int) {
+        val low = pct <= 20
+        Surface(shape = CircleShape, color = if (low) OrbitColors.Sos.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface) {
+            Text("$pct%", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 12.sp,
+                color = if (low) OrbitColors.Sos else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
+    @Composable
+    private fun SmallRound(icon: ImageVector, label: String, onClick: () -> Unit) {
+        FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(36.dp), shape = CircleShape) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
+        }
+    }
+
+    @Composable
+    private fun RoundAction(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            FilledTonalIconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(56.dp), shape = CircleShape) {
+                Icon(icon, contentDescription = label)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
+    /** Long-press to send, so it can't fire from a pocket. */
+    @Composable
+    private fun SosButton(active: Boolean, onToggle: () -> Unit) {
+        val bg by animateColorAsState(if (active) Color(0xFF1C1F23) else OrbitColors.Sos, label = "sos")
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.size(56.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(bg)
+                    .pointerInput(active) { detectTapGestures(onLongPress = { onToggle() }) },
+                contentAlignment = Alignment.Center,
+            ) { Text(if (active) "STOP" else "SOS", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+            Spacer(Modifier.height(6.dp))
+            Text("Hold", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
+    @Composable
+    private fun CirclePill(name: String, onClick: () -> Unit) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp, onClick = onClick) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
+                Text("  ▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+
+    /** The consent indicator: always on screen, one tap to pause or resume. */
+    @Composable
+    private fun SharingPill(paused: Boolean, onClick: () -> Unit) {
+        val bg by animateColorAsState(if (paused) OrbitColors.Paused else MaterialTheme.colorScheme.primary, label = "share")
+        Surface(shape = CircleShape, color = bg, shadowElevation = 6.dp, onClick = onClick) {
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White.copy(alpha = if (paused) 0.6f else 1f)))
+                Spacer(Modifier.width(8.dp))
+                Text(if (paused) "Paused · Resume" else "Sharing · Pause", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+            }
+        }
+    }
+
+    @Composable
+    private fun PillButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+        Button(onClick = onClick, enabled = enabled, shape = CircleShape, modifier = modifier.height(52.dp),
+            contentPadding = PaddingValues(horizontal = 28.dp)) { Text(text, fontWeight = FontWeight.SemiBold) }
     }
 
     private fun ago(ms: ULong?): String {
         ms ?: return "never"
         val min = (System.currentTimeMillis() - ms.toLong()) / 60_000
-        return if (min < 1) "just now" else if (min < 60) "$min min ago" else "${min / 60} h ago"
+        return when { min < 1 -> "just now"; min < 60 -> "$min min ago"; min < 1440 -> "${min / 60} h ago"; else -> "${min / 1440} d ago" }
     }
 
     @Composable
-    private fun OrbitMap(circle: CircleSummary?) {
+    private fun OrbitMap(circle: CircleSummary?, focus: Member?) {
+        var centered by remember(circle?.id) { mutableStateOf(false) }
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 val provider = MapTileProviderArray(TorTileProvider.SOURCE, null, arrayOf<MapTileModuleProviderBase>(TorTileProvider()))
-                MapView(ctx, provider).apply { setMultiTouchControls(true); controller.setZoom(13.0) }
+                MapView(ctx, provider).apply {
+                    setMultiTouchControls(true)
+                    zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+                    isTilesScaledToDpi = true
+                    controller.setZoom(14.0)
+                }
             },
             update = { map ->
                 map.overlays.clear()
@@ -217,80 +411,95 @@ class MainActivity : ComponentActivity() {
                     map.overlays.add(Marker(map).apply {
                         position = GeoPoint(f.lat, f.lon)
                         title = m.displayName
-                        snippet = m.batteryPct?.let { "Battery $it%" }
+                        icon = AvatarMarker.drawable(map.resources, m.id, m.displayName, m.sosActive, m.sharing is SharingState.Paused)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                     })
                 }
-                circle?.members?.mapNotNull { it.lastFix }?.lastOrNull()?.let { map.controller.setCenter(GeoPoint(it.lat, it.lon)) }
+                val target = focus?.lastFix ?: if (!centered) circle?.members?.firstNotNullOfOrNull { it.lastFix } else null
+                target?.let { map.controller.animateTo(GeoPoint(it.lat, it.lon)); centered = true }
                 map.invalidate()
             },
         )
     }
 
+    // ---------------------------------------------------------------- sheets
+
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun CircleDialog(circle: CircleSummary?, close: () -> Unit) {
+    private fun CirclesSheet(circle: CircleSummary?, close: () -> Unit) {
         var text by remember { mutableStateOf("") }
-        var invite by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = close,
-            title = { Text("Circles") },
-            text = {
-                Column {
-                    OutlinedTextField(text, { text = it }, label = { Text("New circle name, or paste an invite") })
-                    invite?.let { Text("Invite (valid 24 h, share privately):\n$it", Modifier.padding(top = 8.dp)) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
+        ModalBottomSheet(onDismissRequest = close, shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
+            Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("Circles", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                RoundedField(text, { text = it }, "New circle name, or paste an invite")
+                PillButton(if (text.trim().startsWith("orbit1:")) "Join circle" else "Create circle", Modifier.fillMaxWidth(), enabled = text.isNotBlank()) {
                     io {
-                        if (text.startsWith("orbit1:")) app.client.joinCircle(text.trim(), now()) else if (text.isNotBlank()) app.client.createCircle(text.trim())
-                        app.events.publish(this@MainActivity, app.client.sync(now()))
+                        val t = text.trim()
+                        if (t.startsWith("orbit1:")) app.client.joinCircle(t, now()) else app.client.createCircle(t)
+                        syncNow()
                     }
                     close()
-                }) { Text("Create / Join") }
-            },
-            dismissButton = {
-                if (circle != null) TextButton(onClick = {
-                    io {
-                        val inv = app.client.createInvite(circle.id, 86_400u, now())
-                        invite = inv
-                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, inv), "Share invite"))
+                }
+                if (circle != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    Text("Invite to ${circle.name}", fontWeight = FontWeight.SemiBold)
+                    Text("Invites are valid for 24 hours. Share them only with the person you're inviting.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedButton(onClick = {
+                        io {
+                            val inv = app.client.createInvite(circle.id, 86_400u, now())
+                            withContext(Dispatchers.Main) {
+                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, inv), "Share invite"))
+                            }
+                        }
+                    }, shape = CircleShape, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                        Icon(Icons.Filled.Share, null); Spacer(Modifier.width(8.dp)); Text("Share invite")
                     }
-                }) { Text("Invite to ${circle.name}") }
-            },
-        )
+                    TextButton(onClick = { io { app.client.leaveCircle(circle.id); syncNow() }; close() }, shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()) { Text("Leave ${circle.name}", color = OrbitColors.Sos) }
+                }
+            }
+        }
     }
 
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun PlaceDialog(circle: CircleSummary, close: () -> Unit) {
+    private fun PlacesSheet(circle: CircleSummary, close: () -> Unit) {
         var name by remember { mutableStateOf("") }
         var radius by remember { mutableFloatStateOf(150f) }
-        AlertDialog(
-            onDismissRequest = close,
-            title = { Text("Add a place at your location") },
-            text = {
-                Column {
-                    OutlinedTextField(name, { name = it }, label = { Text("Name (Home, School…)") })
-                    Text("Radius: ${radius.toInt()} m")
-                    Slider(radius, { radius = it }, valueRange = 50f..1000f)
-                    circle.places.forEach { p ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(p.name, Modifier.weight(1f))
-                            TextButton(onClick = { io { app.client.removePlace(circle.id, p.id); app.events.publish(this@MainActivity, app.client.sync(now())) } }) { Text("Remove") }
+        ModalBottomSheet(onDismissRequest = close, shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
+            Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("Places", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("Get a notification when someone arrives or leaves. Checked on each phone, never on a server.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                circle.places.forEach { p ->
+                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Place, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name, fontWeight = FontWeight.Medium)
+                                Text("${p.radiusM.toInt()} m radius", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { io { app.client.removePlace(circle.id, p.id); syncNow() } }) { Icon(Icons.Filled.Close, "Remove ${p.name}") }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                Text("Add a place at your current location", fontWeight = FontWeight.SemiBold)
+                RoundedField(name, { name = it }, "Name (Home, School…)")
+                Text("Radius ${radius.toInt()} m", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Slider(radius, { radius = it }, valueRange = 50f..1000f)
+                PillButton("Add place", Modifier.fillMaxWidth()) {
                     io {
-                        val me = app.client.myHistory(0u, 0.0).lastOrNull() ?: error("No location yet")
+                        val me = app.client.myHistory(0u, 0.0).lastOrNull() ?: error("Waiting for your location")
                         app.client.addPlace(circle.id, name.ifBlank { "Place" }, me.lat, me.lon, radius)
-                        app.events.publish(this@MainActivity, app.client.sync(now()))
+                        syncNow()
                     }
                     close()
-                }) { Text("Add") }
-            },
-        )
+                }
+            }
+        }
     }
 
     companion object {

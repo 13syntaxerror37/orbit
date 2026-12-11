@@ -2,7 +2,7 @@
 name: Orbit
 options:
   bundleIdPrefix: app.orbit
-  deploymentTarget: { iOS: "16.0" }
+  deploymentTarget: { iOS: "17.0" }
 targets:
   Orbit:
     type: application

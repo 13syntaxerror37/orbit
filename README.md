@@ -71,7 +71,7 @@ cargo test --workspace --no-default-features   # fast, offline (no Tor/FFI)
 cargo build -p orbit-core                       # with Tor + UniFFI
 ```
 
-Relay: see [scripts/run-relay-onion.md](scripts/run-relay-onion.md). Then put your `http://xxxx.onion` address in
+Relay: on any Debian/Ubuntu/Raspberry Pi machine (or an Oracle Cloud Always Free VM) run `sudo scripts/setup-relay.sh`. See [scripts/run-relay-onion.md](scripts/run-relay-onion.md). Then put your `http://xxxx.onion` address in
 `android/app/build.gradle.kts` (`RELAY`) and `ios/project.yml` (`OrbitRelay`).
 
 Android (needs the NDK and `cargo install cargo-ndk`). Every push to `main` also builds a debug APK in GitHub Actions and publishes it on the **test-build** release:
