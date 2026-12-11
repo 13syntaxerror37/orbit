@@ -1,0 +1,33 @@
+# Generate the Xcode project with XcodeGen:  brew install xcodegen && xcodegen
+name: Orbit
+options:
+  bundleIdPrefix: app.orbit
+  deploymentTarget: { iOS: "16.0" }
+targets:
+  Orbit:
+    type: application
+    platform: iOS
+    sources:
+      - Orbit
+      - Generated            # orbit.swift from scripts/build-ios.sh
+    dependencies:
+      - framework: Frameworks/OrbitCore.xcframework   # from scripts/build-ios.sh
+        embed: false
+    info:
+      path: Orbit/Info.plist
+      properties:
+        CFBundleDisplayName: Orbit
+        UILaunchScreen: {}
+        NSLocationWhenInUseUsageDescription: "Orbit shares your location only with the circles you join. You can pause at any time."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "Lets your circle see arrivals and departures while Orbit is closed. A blue indicator shows whenever it is in use, and you can pause any time."
+        NSMotionUsageDescription: "Orbit uses motion activity (walking, driving) to check your location less often and save battery."
+        UIBackgroundModes: [location, fetch, processing]
+        BGTaskSchedulerPermittedIdentifiers: [app.orbit.sync]
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [orbit1]
+        OrbitRelay: "http://REPLACE_WITH_YOUR_RELAY.onion"
+    settings:
+      base:
+        OTHER_LDFLAGS: "-lc++"
+        SWIFT_VERSION: "5.0"
+        PRODUCT_BUNDLE_IDENTIFIER: app.orbit

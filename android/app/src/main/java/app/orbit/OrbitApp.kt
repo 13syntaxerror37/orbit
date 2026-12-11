@@ -1,0 +1,105 @@
+package app.orbit
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import java.security.KeyStore
+import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import uniffi.orbit.OrbitClient
+
+class OrbitApp : Application() {
+    /** Opened lazily; the first call bootstraps nothing on the network. */
+    val client: OrbitClient by lazy {
+        val prefs = getSharedPreferences("orbit", Context.MODE_PRIVATE)
+        val name = prefs.getString("display_name", null) ?: android.os.Build.MODEL
+        OrbitClient.open(filesDir.absolutePath, StorageKey.get(this), name, relayAddress(this))
+    }
+
+    val events = EventHub()
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CH_SHARING, "Location sharing status", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CH_ALERTS, "Arrivals, check-ins", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CH_SOS, "SOS and find-my-phone", NotificationManager.IMPORTANCE_HIGH))
+        // Background fetch when nothing is moving. 15 min is the OS minimum and
+        // WorkManager batches it with other apps' work (cheap on battery).
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            "orbit-sync", ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).build(),
+        )
+    }
+
+    companion object {
+        lateinit var instance: OrbitApp
+        const val CH_SHARING = "sharing"
+        const val CH_ALERTS = "alerts"
+        const val CH_SOS = "sos"
+
+        /** True once the user has entered a name and relay on first launch. */
+        fun isConfigured(ctx: Context): Boolean {
+            val p = ctx.getSharedPreferences("orbit", Context.MODE_PRIVATE)
+            return p.getString("display_name", null) != null && !relayAddress(ctx).contains("REPLACE_WITH")
+        }
+
+        fun saveSetup(ctx: Context, name: String, relay: String) {
+            ctx.getSharedPreferences("orbit", Context.MODE_PRIVATE).edit()
+                .putString("display_name", name).putString("relay", relay).apply()
+        }
+
+        fun relayAddress(ctx: Context): String =
+            ctx.getSharedPreferences("orbit", Context.MODE_PRIVATE).getString("relay", null) ?: BuildConfig.RELAY
+    }
+}
+
+/** 32 random bytes encrypting Orbit's state file, wrapped by a hardware-backed Keystore key. */
+object StorageKey {
+    private const val ALIAS = "orbit-storage"
+
+    fun get(ctx: Context): ByteArray {
+        val prefs = ctx.getSharedPreferences("orbit", Context.MODE_PRIVATE)
+        val wrapped = prefs.getString("wrapped_key", null)
+        if (wrapped != null) return unwrap(Base64.decode(wrapped, Base64.NO_WRAP))
+        val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        prefs.edit().putString("wrapped_key", Base64.encodeToString(wrap(key), Base64.NO_WRAP)).apply()
+        return key
+    }
+
+    private fun keystoreKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build(),
+        )
+        return gen.generateKey()
+    }
+
+    private fun wrap(plain: ByteArray): ByteArray {
+        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, keystoreKey()) }
+        return c.iv + c.doFinal(plain)
+    }
+
+    private fun unwrap(blob: ByteArray): ByteArray {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, keystoreKey(), GCMParameterSpec(128, blob, 0, 12))
+        return c.doFinal(blob, 12, blob.size - 12)
+    }
+}

@@ -1,0 +1,36 @@
+[package]
+name = "orbit-core"
+description = "Shared Rust core for Orbit: E2E-encrypted, consent-based location sharing over Tor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[features]
+default = ["tor", "ffi"]
+# Tor transport via Arti (pure-Rust Tor). Turn off for unit tests / offline builds.
+tor = ["dep:arti-client", "dep:tor-rtcompat", "dep:tokio"]
+# UniFFI bindings for Kotlin (Android) and Swift (iOS).
+ffi = ["dep:uniffi"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+postcard.workspace = true
+thiserror.workspace = true
+chacha20poly1305 = "0.10"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+hkdf = "0.12"
+sha2 = "0.10"
+rand = "0.8"
+base64 = "0.22"
+zeroize = { version = "1", features = ["derive"] }
+uniffi = { workspace = true, optional = true }
+arti-client = { version = "0.49", optional = true, default-features = false, features = ["tokio", "rustls", "onion-service-client", "compression", "static-sqlite"] }
+tokio = { workspace = true, optional = true, features = ["rt-multi-thread", "io-util", "time", "sync"] }
+tor-rtcompat = { version = "0.49", optional = true, default-features = false, features = ["tokio", "rustls"] }
+
+[build-dependencies]

@@ -1,0 +1,38 @@
+package app.orbit
+
+import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import org.osmdroid.tileprovider.modules.MapTileModuleProviderBase
+import org.osmdroid.tileprovider.tilesource.ITileSource
+import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.util.MapTileIndex
+
+/**
+ * Loads map tiles through the Rust core, i.e. through Tor via your relay, with
+ * an on-disk cache. A tile server never sees your IP or which area you view.
+ */
+class TorTileProvider : MapTileModuleProviderBase(2, 40) {
+    override fun getTileLoader(): TileLoader = object : TileLoader() {
+        override fun loadTile(index: Long): Drawable? = runCatching {
+            val bytes = OrbitApp.instance.client.fetchMapTile(
+                MapTileIndex.getZoom(index).toUByte(),
+                MapTileIndex.getX(index).toUInt(),
+                MapTileIndex.getY(index).toUInt(),
+            )
+            BitmapDrawable(OrbitApp.instance.resources, BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+        }.getOrNull()
+    }
+
+    override fun getUsesDataConnection() = true
+    override fun getMinimumZoomLevel() = 0
+    override fun getMaximumZoomLevel() = 19
+    override fun getName() = "Orbit Tor tiles"
+    override fun getThreadGroupName() = "orbit-tiles"
+    override fun setTileSource(tileSource: ITileSource?) {}
+
+    companion object {
+        /** Only used for tile size/zoom metadata; no URL is ever contacted. */
+        val SOURCE = XYTileSource("OrbitTor", 0, 19, 256, ".png", arrayOf())
+    }
+}
