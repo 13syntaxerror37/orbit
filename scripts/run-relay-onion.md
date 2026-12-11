@@ -23,12 +23,17 @@ The repo must be public, because the VM downloads it.
    * **Image:** Canonical Ubuntu 24.04. **Shape:** Ampere `VM.Standard.A1.Flex` with 1 OCPU and 6 GB, which is well within the free allowance.
      If A1 capacity is unavailable, `VM.Standard.E2.1.Micro` (AMD, always free) also works.
    * **Networking:** leave the defaults. No ports need opening, because Tor connects outward.
+     The VCN does need outbound internet. If you made the VCN yourself, check
+     **Networking → Virtual cloud networks → your VCN → Gateways** for an Internet Gateway and that the
+     subnet's route table sends `0.0.0.0/0` to it (both are free). Without that, setup fails at `git clone`.
    * **SSH keys:** let it generate a key pair and download the private key.
    * **Show advanced options → Management → Paste cloud-init script:** paste all of
      [`oracle-cloud-init.yaml`](oracle-cloud-init.yaml).
 3. Click **Create**, then wait about 15 minutes while it compiles the relay.
 4. Get the address: `ssh -i <downloaded-key> ubuntu@<public-ip>`. The login message shows
    `Orbit relay address: http://….onion`. Enter that in the app on every phone.
+   Without SSH, open the instance → **OS Management → Console history → View current history**
+   and look for the same line near the end.
 
 Oracle can reclaim Always Free VMs that stay idle (very low CPU) for 7 days, and a relay is mostly idle.
 To avoid that, upgrade the account to Pay As You Go. Always Free resources still cost nothing after that, but set a budget alert anyway.
