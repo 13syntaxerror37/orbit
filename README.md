@@ -107,3 +107,7 @@ Local development without Tor: run `cargo run -p orbit-relay` and use `http://12
 * Crash and driving reports (Life360 Driver Protect), ETA sharing.
 * Multi-device identity (same person on phone and tablet), "mark as lost" mode.
 * QR code scanner for invites (zxing is already a dependency on Android).
+
+## License
+
+MIT, see [LICENSE](LICENSE). `third_party/sysinfo` is a patched copy of the MIT-licensed sysinfo crate.

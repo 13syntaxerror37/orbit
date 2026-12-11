@@ -5,7 +5,11 @@ members = ["crates/orbit-core", "crates/orbit-relay", "crates/uniffi-bindgen"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+license = "MIT"
+
+# Local fix for an iOS compile error in sysinfo 0.38.4 (pulled in by Arti).
+[patch.crates-io]
+sysinfo = { path = "third_party/sysinfo" }
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
