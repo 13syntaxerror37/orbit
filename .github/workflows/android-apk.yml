@@ -103,15 +103,18 @@ jobs:
         with:
           name: orbit-test-apk
 
-      - name: Move test-build tag to this commit
-        run: |
-          git tag -f test-build
-          git push -f origin refs/tags/test-build
+      # Replace the previous test build (pushing a tag with git is refused for
+      # workflow files, so let the releases API recreate it at this commit).
+      - name: Remove previous test-build release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete test-build --cleanup-tag --yes || true
 
       - name: Publish as "test-build" release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: test-build
+          target_commitish: ${{ github.sha }}
           name: Orbit test build
           prerelease: true
           body: |
