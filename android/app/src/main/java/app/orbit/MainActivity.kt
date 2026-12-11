@@ -55,6 +55,7 @@ import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import uniffi.orbit.CircleSummary
+import uniffi.orbit.normalizeRelayAddress
 import uniffi.orbit.Member
 import uniffi.orbit.SharingState
 
@@ -114,9 +115,9 @@ class MainActivity : ComponentActivity() {
     private fun SetupScreen(done: () -> Unit) {
         var name by remember { mutableStateOf("") }
         var relay by remember { mutableStateOf("http://") }
-        val valid = name.isNotBlank() &&
-            (Regex("^http://[a-z2-7]{56}\\.onion(:\\d+)?/?$").matches(relay.trim()) ||
-                Regex("^http://(127\\.0\\.0\\.1|localhost|10\\.0\\.2\\.2):\\d+/?$").matches(relay.trim()))
+        // The Rust core tidies pasted/typed addresses (doubled http://, capitals, spaces, trailing /).
+        val cleanRelay = remember(relay) { normalizeRelayAddress(relay) }
+        val valid = name.isNotBlank() && cleanRelay != null
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(
                 Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 28.dp, vertical = 40.dp),
@@ -135,13 +136,19 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(12.dp))
                 RoundedField(name, { name = it }, "Your name")
                 RoundedField(relay, { relay = it }, "Relay address (http://…onion)")
+                if (relay.length > "http://".length && cleanRelay == null) {
+                    Text(
+                        "That doesn't look like a relay address yet. It should end in .onion",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Text(
                     "Everyone in a circle uses the same relay. It only stores encrypted data it can't read.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.weight(1f))
                 PillButton("Continue", Modifier.fillMaxWidth(), enabled = valid) {
-                    OrbitApp.saveSetup(this@MainActivity, name.trim(), relay.trim().removeSuffix("/")); done()
+                    OrbitApp.saveSetup(this@MainActivity, name.trim(), cleanRelay!!); done()
                 }
             }
         }

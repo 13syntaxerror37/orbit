@@ -25,3 +25,79 @@ uniffi::setup_scaffolding!("orbit");
 pub fn distance_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     geo::haversine_m(lat1, lon1, lat2, lon2)
 }
+
+/// Cleans up a relay address typed or pasted on the setup screen and returns
+/// the canonical `http://<56 chars>.onion[:port]` form, or `None` if it isn't
+/// a usable relay. Tolerates what phone keyboards and copy/paste do: spaces
+/// and line breaks anywhere, capital letters, a missing or doubled `http://`
+/// (the field starts pre-filled with it), `https://`, and a trailing slash.
+/// Local test relays (127.0.0.1, localhost, 10.0.2.2 with a port) are allowed.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn normalize_relay_address(input: String) -> Option<String> {
+    let mut s: String = input
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '\u{200B}'..='\u{200D}' | '\u{FEFF}'))
+        .collect::<String>()
+        .to_ascii_lowercase();
+    loop {
+        if let Some(rest) = s.strip_prefix("http://").or_else(|| s.strip_prefix("https://")) {
+            s = rest.to_string();
+        } else {
+            break;
+        }
+    }
+    let s = s.trim_end_matches('/');
+    let (host, port) = match s.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (s, None),
+    };
+    if let Some(p) = port {
+        if p.is_empty() || p.len() > 5 || !p.bytes().all(|b| b.is_ascii_digit()) || p.parse::<u32>().ok()? > 65535 {
+            return None;
+        }
+    }
+    let is_onion = host
+        .strip_suffix(".onion")
+        .map(|id| id.len() == 56 && id.bytes().all(|b| matches!(b, b'a'..=b'z' | b'2'..=b'7')))
+        .unwrap_or(false);
+    let is_local = matches!(host, "127.0.0.1" | "localhost" | "10.0.2.2") && port.is_some();
+    if !(is_onion || is_local) {
+        return None;
+    }
+    Some(match port {
+        Some(p) => format!("http://{host}:{p}"),
+        None => format!("http://{host}"),
+    })
+}
+
+#[cfg(test)]
+mod relay_address_tests {
+    use super::normalize_relay_address as n;
+    const ID: &str = "ooyurdmiihupqm6d3hn5alvlmoqqght7gp4axl4wyx7jr67yal5ndoad";
+
+    #[test]
+    fn accepts_what_phones_produce() {
+        let want = Some(format!("http://{ID}.onion"));
+        assert_eq!(n(format!("http://{ID}.onion")), want);
+        assert_eq!(n(format!("http://http://{ID}.onion")), want, "pasted into the pre-filled field");
+        assert_eq!(n(format!("Http://{}.onion", ID.to_uppercase())), want, "autocapitalised");
+        assert_eq!(n(format!("  http://{ID}.onion/ \n")), want, "trailing slash, spaces, newline");
+        assert_eq!(n(format!("{ID}.onion")), want, "no scheme");
+        assert_eq!(n(format!("https://{ID}.onion")), want);
+        assert_eq!(n(format!("http://{}\u{200B}{}.onion", &ID[..20], &ID[20..])), want, "zero-width space");
+        assert_eq!(n(format!("http://{}  {}.onion", &ID[..20], &ID[20..])), want, "line-wrapped copy");
+        assert_eq!(n(format!("http://{ID}.onion:80")), Some(format!("http://{ID}.onion:80")));
+        assert_eq!(n("http://10.0.2.2:8080/".into()), Some("http://10.0.2.2:8080".into()));
+    }
+
+    #[test]
+    fn rejects_bad_addresses() {
+        assert_eq!(n("http://".into()), None);
+        assert_eq!(n(format!("http://{}.onion", &ID[..55])), None, "one char short");
+        assert_eq!(n(format!("http://{}1.onion", &ID[..55])), None, "1 is not base32");
+        assert_eq!(n("http://example.com".into()), None);
+        assert_eq!(n("http://127.0.0.1".into()), None, "local needs a port");
+        assert_eq!(n(format!("http://{ID}.onion:99999")), None);
+        assert_eq!(n(format!("http://{ID}.onion/v1/sync")), None);
+    }
+}

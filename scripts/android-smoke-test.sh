@@ -21,26 +21,6 @@ adb shell pidof app.orbit || fail "app died on first launch"
 adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml smoke/1-setup.xml
 grep -q "Welcome to Orbit" smoke/1-setup.xml || fail "setup screen not shown"
 
-# 2. Configure (name + emulator-host relay) and relaunch into the main screen.
-adb shell am force-stop app.orbit
-adb shell "run-as app.orbit sh -c 'mkdir -p shared_prefs && cat > shared_prefs/orbit.xml'" <<'XML'
-<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<map>
-    <string name="display_name">Smoke Test</string>
-    <string name="relay">http://10.0.2.2:8080</string>
-</map>
-XML
-adb emu geo fix -122.4194 37.7749
-adb shell am start -W -n app.orbit/.MainActivity || fail "relaunch"
-sleep 15
-adb emu geo fix -122.4184 37.7759
-sleep 10
-adb exec-out screencap -p > smoke/2-main.png
-adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml smoke/2-main.xml
-adb shell pidof app.orbit || fail "app died after setup"
-grep -q "Sharing" smoke/2-main.xml || fail "main screen not shown"
-
-# 3. Create a circle through the UI: empty state button, type a name, tap Create.
 tap() { # tap the centre of the first node whose text matches $1
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null
   b=$(python3 - "$1" <<'PY'
@@ -54,6 +34,29 @@ PY
   adb shell input tap $b
   sleep 2
 }
+# 2. Fill the setup screen through the UI, the way a person would. The relay
+#    field is pre-filled with "http://", so typing a full address doubles it;
+#    Continue must still enable and the saved address must come out clean.
+adb emu geo fix -122.4194 37.7749
+tap "Your name"
+adb shell input text "Smoke%sTest"
+tap "Relay address (http://…onion)"
+adb shell input keyevent KEYCODE_MOVE_END
+adb shell input text "HTTP://10.0.2.2:8080/"
+sleep 1
+adb exec-out screencap -p > smoke/1b-setup-filled.png
+tap "Continue"
+sleep 15
+adb shell "run-as app.orbit cat shared_prefs/orbit.xml" > smoke/prefs.xml
+grep -q '>http://10.0.2.2:8080<' smoke/prefs.xml || fail "relay address not normalised: $(cat smoke/prefs.xml)"
+adb emu geo fix -122.4184 37.7759
+sleep 10
+adb exec-out screencap -p > smoke/2-main.png
+adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml smoke/2-main.xml
+adb shell pidof app.orbit || fail "app died after setup"
+grep -q "Sharing" smoke/2-main.xml || fail "main screen not shown"
+
+# 3. Create a circle through the UI: empty state button, type a name, tap Create.
 tap "Create or join"
 tap "New circle name, or paste an invite"
 adb shell input text "Family"

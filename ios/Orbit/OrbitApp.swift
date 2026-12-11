@@ -50,11 +50,11 @@ struct SetupView: View {
     @State private var name = ""
     @State private var relay = "http://"
 
+    /// The Rust core tidies pasted/typed addresses (doubled http://, capitals, spaces, trailing /).
+    private var cleanRelay: String? { normalizeRelayAddress(input: relay) }
+
     private var valid: Bool {
-        let r = relay.trimmingCharacters(in: .whitespaces)
-        let onion = r.range(of: #"^http://[a-z2-7]{56}\.onion(:\d+)?/?$"#, options: .regularExpression) != nil
-        let local = r.range(of: #"^http://(127\.0\.0\.1|localhost):\d+/?$"#, options: .regularExpression) != nil
-        return !name.trimmingCharacters(in: .whitespaces).isEmpty && (onion || local)
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && cleanRelay != nil
     }
 
     var body: some View {
@@ -68,12 +68,16 @@ struct SetupView: View {
             TextField("Your name", text: $name).textFieldStyle(RoundedFieldStyle()).padding(.top, 12)
             TextField("Relay address (http://…onion)", text: $relay).textFieldStyle(RoundedFieldStyle())
                 .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+            if relay.count > "http://".count && cleanRelay == nil {
+                Text("That doesn't look like a relay address yet. It should end in .onion")
+                    .font(.footnote).foregroundStyle(.red)
+            }
             Text("Everyone in a circle uses the same relay. It only stores encrypted data it can't read.")
                 .font(.footnote).foregroundStyle(.secondary)
             Spacer()
             Button("Continue") {
                 UserDefaults.standard.set(name.trimmingCharacters(in: .whitespaces), forKey: "displayName")
-                UserDefaults.standard.set(relay.trimmingCharacters(in: .whitespaces), forKey: "relay")
+                UserDefaults.standard.set(cleanRelay ?? relay, forKey: "relay")
                 done()
             }
             .buttonStyle(PillButtonStyle(color: valid ? OrbitStyle.accent : .gray.opacity(0.5))).disabled(!valid)
