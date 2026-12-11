@@ -158,6 +158,9 @@ mod tor {
             if !host.ends_with(".onion") {
                 return Err(OrbitError::Invalid("relay must be a .onion address".into()));
             }
+            // Arti uses rustls, which needs a process-wide crypto provider.
+            // Without this the app panics at startup (found by the iOS simulator test).
+            let _ = rustls::crypto::ring::default_provider().install_default();
             // Two worker threads are plenty; they sleep when idle.
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)

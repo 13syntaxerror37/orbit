@@ -23,11 +23,21 @@ final class AppModel: ObservableObject {
         // Exclude from iCloud/iTunes backups.
         var rv = URLResourceValues(); rv.isExcludedFromBackup = true
         var d = dir; try? d.setResourceValues(rv)
-        let relay = Bundle.main.object(forInfoDictionaryKey: "OrbitRelay") as? String ?? ""
+        let relay = AppModel.relay
         let name = UserDefaults.standard.string(forKey: "displayName") ?? "Me"
         client = try! OrbitClient.open(dataDir: dir.path, storageKey: KeychainKey.get(), displayName: name, relay: relay)
         refresh()
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .criticalAlert]) { _, _ in }
+    }
+
+    /// Relay from setup (or a `-relay` launch argument), else the build default.
+    nonisolated static var relay: String {
+        UserDefaults.standard.string(forKey: "relay")
+            ?? Bundle.main.object(forInfoDictionaryKey: "OrbitRelay") as? String ?? ""
+    }
+
+    nonisolated static var isConfigured: Bool {
+        UserDefaults.standard.string(forKey: "displayName") != nil && !relay.contains("REPLACE_WITH")
     }
 
     var myId: String { client.myId() }

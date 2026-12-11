@@ -13,4 +13,4 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --no-default-features
-      - run: cargo build -p orbit-core
+      - run: cargo test -p orbit-core --test tor_startup
