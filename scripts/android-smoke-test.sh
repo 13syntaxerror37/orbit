@@ -7,7 +7,11 @@ APK=$1
 mkdir -p smoke
 ./target/debug/orbit-relay --listen 0.0.0.0:8080 > smoke/relay.log 2>&1 &
 RELAY=$!
-fail() { echo "SMOKE TEST FAILED: $1"; adb logcat -d > smoke/logcat.txt; kill $RELAY; exit 1; }
+# Screen recording of the whole test (screenrecord caps at 180 s per file).
+adb shell screenrecord --bit-rate 4000000 --time-limit 180 /sdcard/smoke.mp4 &
+REC=$!
+stop_rec() { kill -INT $REC 2>/dev/null; adb shell pkill -INT screenrecord; sleep 3; adb pull /sdcard/smoke.mp4 smoke/android-test-run.mp4 || true; }
+fail() { echo "SMOKE TEST FAILED: $1"; adb logcat -d > smoke/logcat.txt; stop_rec; kill $RELAY; exit 1; }
 
 adb install -r "$APK" || fail "install"
 adb logcat -c
@@ -66,5 +70,6 @@ adb shell pidof app.orbit || fail "app died after creating circle"
 
 adb logcat -d > smoke/logcat.txt
 grep -q "FATAL EXCEPTION" smoke/logcat.txt && fail "crash in logcat"
+stop_rec
 kill $RELAY
 echo "SMOKE TEST PASSED"

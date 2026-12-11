@@ -44,16 +44,21 @@ jobs:
           xcrun simctl bootstatus "$DEV" -b
           APP=$(find ios/build/Build/Products -name 'Orbit.app' -maxdepth 3 | head -1)
           xcrun simctl install "$DEV" "$APP"
+          xcrun simctl io "$DEV" recordVideo --codec h264 ios-test-run.mp4 &
+          REC=$!
           xcrun simctl privacy "$DEV" grant location app.orbit.Orbit || true
           xcrun simctl location "$DEV" set 37.7749,-122.4194 || true
           xcrun simctl launch "$DEV" app.orbit.Orbit
           sleep 20
           xcrun simctl io "$DEV" screenshot ios-screenshot.png
+          kill -INT $REC; sleep 3
           # Fail if the app crashed (no longer running).
           xcrun simctl spawn "$DEV" launchctl list | grep -i orbit
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-simulator-screenshot
-          path: ios-screenshot.png
+          name: ios-simulator-run
+          path: |
+            ios-screenshot.png
+            ios-test-run.mp4
