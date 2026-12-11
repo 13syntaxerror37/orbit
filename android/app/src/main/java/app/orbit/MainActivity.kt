@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -119,10 +121,12 @@ class MainActivity : ComponentActivity() {
         val cleanRelay = remember(relay) { normalizeRelayAddress(relay) }
         val valid = name.isNotBlank() && cleanRelay != null
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(
-                Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal = 28.dp, vertical = 40.dp),
+            // Content scrolls; Continue stays pinned above the keyboard.
+            Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal = 28.dp, vertical = 24.dp)) {
+              Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
+              ) {
                 Box(
                     Modifier.size(64.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.primary),
                     contentAlignment = Alignment.Center,
@@ -146,7 +150,8 @@ class MainActivity : ComponentActivity() {
                     "Everyone in a circle uses the same relay. It only stores encrypted data it can't read.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.weight(1f))
+              }
+                Spacer(Modifier.height(12.dp))
                 PillButton("Continue", Modifier.fillMaxWidth(), enabled = valid) {
                     OrbitApp.saveSetup(this@MainActivity, name.trim(), cleanRelay!!); done()
                 }

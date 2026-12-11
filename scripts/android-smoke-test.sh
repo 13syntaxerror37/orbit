@@ -40,6 +40,8 @@ PY
 adb emu geo fix -122.4194 37.7749
 tap "Your name"
 adb shell input text "Smoke%sTest"
+adb shell input keyevent KEYCODE_BACK   # close the keyboard
+sleep 1
 tap "Relay address (http://…onion)"
 adb shell input keyevent KEYCODE_MOVE_END
 adb shell input text "HTTP://10.0.2.2:8080/"
