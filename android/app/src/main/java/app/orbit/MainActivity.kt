@@ -197,8 +197,8 @@ class MainActivity : ComponentActivity() {
                     onSos = { io { if (sos) app.client.cancelSos() else app.client.startSos(""); sos = app.client.sosActive(); syncNow() } },
                 )
             },
-        ) { inner ->
-            Box(Modifier.fillMaxSize().padding(bottom = inner.calculateBottomPadding() - 24.dp)) {
+        ) { _ ->
+            Box(Modifier.fillMaxSize()) {
                 OrbitMap(circle, focus)
                 // Floating top bar: circle switcher + always-visible sharing status.
                 Column(

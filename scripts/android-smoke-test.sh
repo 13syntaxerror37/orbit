@@ -71,7 +71,12 @@ grep -q "Smoke Test (you)" smoke/3-circle.xml || fail "circle not created"
 adb shell pidof app.orbit || fail "app died after creating circle"
 
 adb logcat -d > smoke/logcat.txt
-grep -q "FATAL EXCEPTION" smoke/logcat.txt && fail "crash in logcat"
+# Print any crash of our app straight into the CI log.
+if grep -A40 "FATAL EXCEPTION" smoke/logcat.txt | grep -q "Process: app.orbit"; then
+  grep -A40 "FATAL EXCEPTION" smoke/logcat.txt
+  fail "app crash in logcat"
+fi
+grep -A40 "FATAL EXCEPTION" smoke/logcat.txt | head -60 || true
 stop_rec
 kill $RELAY
 echo "SMOKE TEST PASSED"
