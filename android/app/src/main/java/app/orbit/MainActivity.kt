@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
         val valid = name.isNotBlank() && cleanRelay != null
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(
-                Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 28.dp, vertical = 40.dp),
+                Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal = 28.dp, vertical = 40.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Box(

@@ -45,6 +45,8 @@ adb shell input keyevent KEYCODE_MOVE_END
 adb shell input text "HTTP://10.0.2.2:8080/"
 sleep 1
 adb exec-out screencap -p > smoke/1b-setup-filled.png
+adb shell input keyevent KEYCODE_BACK   # close the keyboard
+sleep 1
 tap "Continue"
 sleep 15
 adb shell "run-as app.orbit cat shared_prefs/orbit.xml" > smoke/prefs.xml
