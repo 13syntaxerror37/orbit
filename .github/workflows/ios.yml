@@ -1,0 +1,59 @@
+name: iOS build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build Rust core xcframework + Swift bindings
+        run: scripts/build-ios.sh
+
+      - name: Generate Xcode project
+        run: brew install xcodegen && cd ios && xcodegen
+
+      - name: Build app for the simulator (unsigned)
+        working-directory: ios
+        run: |
+          xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -n 80
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Launch in a simulator and take a screenshot
+        run: |
+          set -x
+          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']))")
+          xcrun simctl boot "$DEV"
+          xcrun simctl bootstatus "$DEV" -b
+          APP=$(find ios/build/Build/Products -name 'Orbit.app' -maxdepth 3 | head -1)
+          xcrun simctl install "$DEV" "$APP"
+          xcrun simctl privacy "$DEV" grant location app.orbit.Orbit || true
+          xcrun simctl location "$DEV" set 37.7749,-122.4194 || true
+          xcrun simctl launch "$DEV" app.orbit.Orbit
+          sleep 20
+          xcrun simctl io "$DEV" screenshot ios-screenshot.png
+          # Fail if the app crashed (no longer running).
+          xcrun simctl spawn "$DEV" launchctl list | grep -i orbit
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator-screenshot
+          path: ios-screenshot.png
