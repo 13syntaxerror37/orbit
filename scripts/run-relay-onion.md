@@ -15,8 +15,25 @@ It prints `http://xxxx.onion`. Enter that on every phone in your circle. No port
 Tor onion services work from behind a home router.
 
 ## Option 2: Oracle Cloud "Always Free"
-Create an Always Free Ubuntu VM (Ampere A1, 1 OCPU / 1–2 GB is plenty), SSH in, and run the same command.
-No inbound ports need to be opened. Oracle reduced this free tier in June 2026, so check the current limits.
+The repo must be public, because the VM downloads it.
+
+1. Sign up at https://www.oracle.com/cloud/free/ and pick a home region near you. You can't change it later.
+   Oracle asks for a card to verify you; Always Free resources aren't charged.
+2. In the console: **Compute → Instances → Create instance**.
+   * **Image:** Canonical Ubuntu 24.04. **Shape:** Ampere `VM.Standard.A1.Flex` with 1 OCPU and 6 GB, which is well within the free allowance.
+     If A1 capacity is unavailable, `VM.Standard.E2.1.Micro` (AMD, always free) also works.
+   * **Networking:** leave the defaults. No ports need opening, because Tor connects outward.
+   * **SSH keys:** let it generate a key pair and download the private key.
+   * **Show advanced options → Management → Paste cloud-init script:** paste all of
+     [`oracle-cloud-init.yaml`](oracle-cloud-init.yaml).
+3. Click **Create**, then wait about 15 minutes while it compiles the relay.
+4. Get the address: `ssh -i <downloaded-key> ubuntu@<public-ip>`. The login message shows
+   `Orbit relay address: http://….onion`. Enter that in the app on every phone.
+
+Oracle can reclaim Always Free VMs that stay idle (very low CPU) for 7 days, and a relay is mostly idle.
+To avoid that, upgrade the account to Pay As You Go. Always Free resources still cost nothing after that, but set a budget alert anyway.
+If the VM is ever reclaimed, the onion address changes, so back up `/var/lib/tor/orbit/` (it holds the onion key) with
+`sudo tar czf orbit-onion-key.tgz /var/lib/tor/orbit` and keep the file somewhere private.
 
 ## Optional: map tiles over Tor
 Add `--tiles 'https://YOUR-TILE-SERVER/{z}/{x}/{y}.png'` to `ExecStart` in

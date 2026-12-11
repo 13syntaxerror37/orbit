@@ -48,8 +48,6 @@ jobs:
           xcrun simctl bootstatus "$DEV" -b
           APP=$(find ios/build/Build/Products -name 'Orbit.app' -maxdepth 3 | head -1)
           xcrun simctl install "$DEV" "$APP"
-          xcrun simctl io "$DEV" recordVideo --codec h264 ios-test-run.mp4 &
-          REC=$!
           BID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
           xcrun simctl privacy "$DEV" grant location "$BID" || true
           xcrun simctl location "$DEV" set 37.7749,-122.4194 || true
@@ -63,7 +61,6 @@ jobs:
           xcrun simctl launch "$DEV" "$BID" -displayName "CI Tester" -relay "http://127.0.0.1:8080"
           sleep 20
           xcrun simctl io "$DEV" screenshot ios-screenshot.png
-          kill -INT $REC; sleep 3
           for f in ~/Library/Logs/DiagnosticReports/Orbit*; do [ -f "$f" ] && { echo "== crash report $f"; head -80 "$f"; }; done
           [ -z "${CRASH:-}" ]
           xcrun simctl spawn "$DEV" log show --last 3m --style compact --predicate 'process == "Orbit"' > ios-app-log.txt || true
@@ -77,5 +74,4 @@ jobs:
           path: |
             ios-screenshot.png
             ios-1-setup.png
-            ios-test-run.mp4
             ios-app-log.txt

@@ -1,0 +1,20 @@
+#cloud-config
+# Paste this whole file into "Show advanced options" -> "Management" ->
+# "Paste cloud-init script" when creating an Oracle Cloud Ubuntu VM.
+# It installs Tor and the Orbit relay automatically (takes ~15 minutes on
+# 1 OCPU because it compiles the relay), then shows the relay's onion
+# address on the login screen. No inbound ports need to be opened.
+package_update: true
+package_upgrade: true
+packages: [git, unattended-upgrades]
+runcmd:
+  - git clone --depth 1 https://github.com/13syntaxerror37/orbit /opt/orbit
+  - bash /opt/orbit/scripts/setup-relay.sh > /var/log/orbit-setup.log 2>&1
+  - |
+    if [ -f /var/lib/tor/orbit/hostname ]; then
+      echo "Orbit relay address: http://$(cat /var/lib/tor/orbit/hostname)" > /etc/motd
+    else
+      echo "Orbit relay setup failed: see /var/log/orbit-setup.log" > /etc/motd
+    fi
+  # Keep security updates flowing automatically.
+  - dpkg-reconfigure -f noninteractive unattended-upgrades
