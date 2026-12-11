@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  apk:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -54,7 +54,22 @@ jobs:
           name: orbit-test-apk
           path: orbit-test.apk
 
-      - name: Build relay for the emulator smoke test
+  # Separate job on a fresh runner: the Rust Android build uses most of the
+  # first runner's disk, and the emulator image needs several GB.
+  emulator-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-test-apk
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build relay
         run: cargo build -p orbit-relay
 
       - name: Enable KVM
@@ -74,24 +89,33 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-smoke-test
+          name: android-test-run
           path: smoke/
 
+  release:
+    needs: [build, emulator-test]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-test-apk
+
       - name: Move test-build tag to this commit
-        if: github.ref == 'refs/heads/main'
         run: |
           git tag -f test-build
           git push -f origin refs/tags/test-build
 
       - name: Publish as "test-build" release
-        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: test-build
           name: Orbit test build
           prerelease: true
           body: |
-            Debug-signed test APK built from ${{ github.sha }}.
+            Debug-signed test APK built from ${{ github.sha }}, which passed the emulator smoke test.
             Install on Android 8+ (allow "Install unknown apps"). On first launch enter your name
             and your relay's onion address; see scripts/run-relay-onion.md.
           files: orbit-test.apk

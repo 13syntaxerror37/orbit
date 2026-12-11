@@ -46,14 +46,16 @@ jobs:
           xcrun simctl install "$DEV" "$APP"
           xcrun simctl io "$DEV" recordVideo --codec h264 ios-test-run.mp4 &
           REC=$!
-          xcrun simctl privacy "$DEV" grant location app.orbit.Orbit || true
+          BID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
+          xcrun simctl privacy "$DEV" grant location "$BID" || true
           xcrun simctl location "$DEV" set 37.7749,-122.4194 || true
-          xcrun simctl launch "$DEV" app.orbit.Orbit
+          xcrun simctl launch "$DEV" "$BID"
           sleep 20
           xcrun simctl io "$DEV" screenshot ios-screenshot.png
           kill -INT $REC; sleep 3
+          xcrun simctl spawn "$DEV" log show --last 3m --style compact --predicate 'process == "Orbit"' > ios-app-log.txt || true
           # Fail if the app crashed (no longer running).
-          xcrun simctl spawn "$DEV" launchctl list | grep -i orbit
+          xcrun simctl spawn "$DEV" launchctl list | grep -i "$BID"
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -62,3 +64,4 @@ jobs:
           path: |
             ios-screenshot.png
             ios-test-run.mp4
+            ios-app-log.txt
