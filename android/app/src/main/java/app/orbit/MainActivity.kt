@@ -448,7 +448,11 @@ class MainActivity : ComponentActivity() {
                     setMultiTouchControls(true)
                     zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
                     isTilesScaledToDpi = true
-                    controller.setZoom(14.0)
+                    // Start on your own last position; with none yet, show the
+                    // whole world rather than open ocean at 0,0.
+                    val own = ownLastPoint(ctx)
+                    controller.setZoom(if (own != null) 15.0 else 3.0)
+                    controller.setCenter(own ?: GeoPoint(30.0, 0.0))
                 }
             },
             update = { map ->
@@ -463,10 +467,24 @@ class MainActivity : ComponentActivity() {
                     })
                 }
                 val target = focus?.lastFix ?: if (!centered) circle?.members?.firstNotNullOfOrNull { it.lastFix } else null
-                target?.let { map.controller.animateTo(GeoPoint(it.lat, it.lon)); centered = true }
+                target?.let {
+                    if (map.zoomLevelDouble < 12.0) map.controller.setZoom(15.0)
+                    map.controller.animateTo(GeoPoint(it.lat, it.lon)); centered = true
+                }
                 map.invalidate()
             },
         )
+    }
+
+    /** Your own most recent position: Orbit's history first, then the OS's last known fix. */
+    private fun ownLastPoint(ctx: android.content.Context): GeoPoint? {
+        runCatching {
+            app.client.myHistory((System.currentTimeMillis() - 7 * 86_400_000L).toULong(), 0.0).lastOrNull()
+        }.getOrNull()?.let { return GeoPoint(it.lat, it.lon) }
+        val lm = ctx.getSystemService(android.location.LocationManager::class.java) ?: return null
+        return runCatching {
+            lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+        }.getOrNull()?.let { GeoPoint(it.latitude, it.longitude) }
     }
 
     // ---------------------------------------------------------------- sheets

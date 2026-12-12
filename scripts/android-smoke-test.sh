@@ -129,7 +129,8 @@ front() { adb shell am start -W -n app.orbit/.MainActivity >/dev/null; sleep 3; 
 use_relay() {
   front
   tapdesc "Safety"
-  for _ in 1 2 3; do adb shell input swipe 540 1900 540 500 300; sleep 1; done
+  read -r W H < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')
+  for _ in 1 2 3 4; do adb shell input swipe $((W / 2)) $((H * 85 / 100)) $((W / 2)) $((H * 25 / 100)) 300; sleep 1; done
   adb exec-out screencap -p > smoke/relay-field.png
   tap "Relay address"
   adb shell input keyevent KEYCODE_MOVE_END
@@ -139,6 +140,7 @@ use_relay() {
   sleep 1
   tap "Use this relay"
   sleep 10
+  adb emu geo fix -122.4194 37.7749
   adb shell "run-as app.orbit cat shared_prefs/orbit.xml" | grep -q ">$1<" || fail "relay setting not saved as $1"
   adb shell pidof app.orbit || adb shell am start -W -n app.orbit/.MainActivity
 }
@@ -162,6 +164,7 @@ fi
 #    The app talks to it only through Arti, like on a real phone.
 if [ -n "${ORBIT_ONION:-}" ]; then
   adb shell "run-as app.orbit rm -rf files/tiles"
+  adb emu geo fix -122.4194 37.7749
   use_relay "$ORBIT_ONION"
   wait_for 360 has_tiles || { adb exec-out screencap -p > smoke/7-no-tiles.png; adb logcat -d | grep -i "orbit" | tail -40; fail "no map tiles over Tor"; }
   sleep 20
