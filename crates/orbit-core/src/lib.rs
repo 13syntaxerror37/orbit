@@ -40,7 +40,9 @@ pub fn distance_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 pub fn normalize_relay_address(input: String) -> Option<String> {
     let mut s: String = input
         .chars()
-        .filter(|c| !c.is_whitespace() && !matches!(c, '\u{200B}'..='\u{200D}' | '\u{FEFF}'))
+        // Drop spaces, line breaks and anything non-ASCII (zero-width
+        // characters, non-breaking spaces, smart quotes) that a copy can carry.
+        .filter(|c| c.is_ascii() && !c.is_ascii_whitespace() && !c.is_ascii_control())
         .collect::<String>()
         .to_ascii_lowercase();
     loop {
@@ -49,6 +51,12 @@ pub fn normalize_relay_address(input: String) -> Option<String> {
         } else {
             break;
         }
+    }
+    // Pasted text often carries extras around the address: backticks or
+    // quotes from a chat app, a whole setup link, a sentence. If there's an
+    // onion address anywhere in it, use that.
+    if let Some(found) = find_onion(&s) {
+        return Some(found);
     }
     let s = s.trim_end_matches('/');
     let (host, port) = match s.rsplit_once(':') {
@@ -72,6 +80,34 @@ pub fn normalize_relay_address(input: String) -> Option<String> {
         Some(p) => format!("http://{host}:{p}"),
         None => format!("http://{host}"),
     })
+}
+
+/// First `<56 base32 chars>.onion[:port]` inside `s` (already lower-case).
+fn find_onion(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut from = 0;
+    while let Some(i) = s[from..].find(".onion").map(|i| i + from) {
+        from = i + 6;
+        if i < 56 {
+            continue;
+        }
+        let id = &b[i - 56..i];
+        let starts_clean = i == 56 || !matches!(b[i - 57], b'a'..=b'z' | b'2'..=b'7');
+        if !starts_clean || !id.iter().all(|c| matches!(c, b'a'..=b'z' | b'2'..=b'7')) {
+            continue;
+        }
+        let host = &s[i - 56..i + 6];
+        let rest = &s[i + 6..];
+        let port: String = rest.strip_prefix(':').map(|r| r.chars().take_while(|c| c.is_ascii_digit()).collect()).unwrap_or_default();
+        if !rest.starts_with(':') {
+            return Some(format!("http://{host}"));
+        }
+        return match port.parse::<u32>() {
+            Ok(p) if (1..=65535).contains(&p) && port.len() <= 5 => Some(format!("http://{host}:{p}")),
+            _ => None, // a port that can't be right: don't guess
+        };
+    }
+    None
 }
 
 /// Web page that turns a tap into "open Orbit with this relay". The relay
@@ -116,6 +152,34 @@ mod relay_link_tests {
     }
 
     #[test]
+    fn pasted_forms_of_the_real_address() {
+        // john's paste from the chat, and everything a phone might add to it.
+        let want = Some(format!("http://{ONION}"));
+        for input in [
+            format!("http://{ONION}"),
+            format!("http://{ONION} "),
+            format!("http://{ONION}\n"),
+            format!(" http://{ONION}\t"),
+            format!("http://http://{ONION}"),
+            format!("`http://{ONION}`"),
+            format!("http://`http://{ONION}`"),
+            format!("\"http://{ONION}\""),
+            format!("http://{ONION}."),
+            format!("http://\u{200B}{ONION}"),
+            format!("https://13syntaxerror37.github.io/orbit/join/#{ONION}"),
+            format!("http://https://13syntaxerror37.github.io/orbit/join/#{ONION}"),
+            format!("Relay: http://{ONION} (Orbit)"),
+            format!("HTTP://{}", ONION.to_uppercase()),
+        ] {
+            assert_eq!(normalize_relay_address(input.clone()), want, "{input:?}");
+        }
+        assert_eq!(normalize_relay_address(format!("`http://{ONION}:8080`")), Some(format!("http://{ONION}:8080")));
+        // Still rejects near misses.
+        assert_eq!(normalize_relay_address(format!("http://x{ONION}")), None);
+        assert_eq!(normalize_relay_address(format!("http://{}", &ONION[1..])), None);
+    }
+
+    #[test]
     fn rejects_other_links() {
         assert_eq!(relay_from_link("orbit://relay/example.com".into()), None);
         assert_eq!(relay_from_link("https://evil.example/join/#x.onion".into()), None);
@@ -151,7 +215,7 @@ mod relay_address_tests {
         assert_eq!(n("http://example.com".into()), None);
         assert_eq!(n("http://127.0.0.1".into()), None, "local needs a port");
         assert_eq!(n(format!("http://{ID}.onion:99999")), None);
-        assert_eq!(n(format!("http://{ID}.onion/v1/sync")), None);
+        assert_eq!(n(format!("http://{ID}.onion/v1/sync")), Some(format!("http://{ID}.onion")), "a path is dropped");
     }
 }
 
