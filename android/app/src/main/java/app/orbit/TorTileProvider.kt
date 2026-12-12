@@ -22,7 +22,7 @@ class TorTileProvider : MapTileModuleProviderBase(2, 40) {
             )
             val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("relay sent something that isn't an image")
             BitmapDrawable(OrbitApp.instance.resources, bmp)
-        }.onSuccess { loaded++ }.onFailure { failed++; lastError = it.message }.getOrNull()
+        }.onSuccess { loaded++ }.onFailure { failed++; lastError = it.message; android.util.Log.w("OrbitTiles", "tile $index failed: ${it.message}") }.getOrNull()
     }
 
     override fun getUsesDataConnection() = true

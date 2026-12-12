@@ -5,7 +5,10 @@
 set -uxo pipefail
 APK=$1
 mkdir -p smoke
-./target/debug/orbit-relay --listen 0.0.0.0:8080 > smoke/relay.log 2>&1 &
+# Same tile source as the production relay (scripts/setup-relay.sh).
+./target/debug/orbit-relay --listen 0.0.0.0:8080 \
+  --tiles 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' \
+  --geocode 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lon}&zoom=18' > smoke/relay.log 2>&1 &
 RELAY=$!
 fail() { echo "SMOKE TEST FAILED: $1"; adb logcat -d > smoke/logcat.txt; kill $RELAY; exit 1; }
 
@@ -112,6 +115,60 @@ adb exec-out screencap -p > smoke/4d-ok.png
 seen "Are you OK?" && fail "crash alert did not close"
 seen "Your circle was asked" && fail "crash alert did not close"
 adb shell pidof app.orbit || fail "app died during crash alert"
+
+# Helpers for the map checks.
+tiles() { adb shell "run-as app.orbit sh -c 'ls -R files/tiles 2>/dev/null | grep -c png'" | tr -d '\r'; }
+wait_for() { # wait_for <seconds> <command...>: retry every 10 s
+  local t=$1; shift
+  for _ in $(seq 1 $((t / 10))); do "$@" && return 0; sleep 10; done
+  return 1
+}
+has_tiles() { [ "$(tiles)" -gt 0 ] 2>/dev/null; }
+close_sheet() { adb shell input keyevent KEYCODE_BACK; sleep 2; }
+# Switch relay through Safety > Relay server, the way a person would.
+use_relay() {
+  tapdesc "Safety"
+  for _ in 1 2 3; do adb shell input swipe 540 1900 540 500 300; sleep 1; done
+  adb exec-out screencap -p > smoke/relay-field.png
+  tap "Relay address"
+  adb shell input keyevent KEYCODE_MOVE_END
+  adb shell input keyevent $(printf '67 %.0s' $(seq 1 80))
+  adb shell input text "$1"
+  adb shell input keyevent KEYCODE_BACK
+  sleep 1
+  tap "Use this relay"
+  sleep 10
+  adb shell "run-as app.orbit cat shared_prefs/orbit.xml" | grep -q ">$1<" || fail "relay setting not saved as $1"
+  adb shell pidof app.orbit || adb shell am start -W -n app.orbit/.MainActivity
+}
+
+# 5. Map tiles over the plain local relay: the map must actually draw tiles.
+close_sheet
+wait_for 90 has_tiles || { adb exec-out screencap -p > smoke/5-no-tiles.png; tail -20 smoke/relay.log; fail "no map tiles over the local relay"; }
+sleep 5
+adb exec-out screencap -p > smoke/5-map-local.png
+echo "tiles over local relay: $(tiles)"
+
+# 6. A relay with no tiles (the deployed Oracle relay as it is today) must
+#    show the "Map tiles aren't loading" message, not a silent blank grid.
+if [ -n "${ORBIT_NO_TILES_RELAY:-}" ]; then
+  adb shell "run-as app.orbit rm -rf files/tiles"
+  use_relay "$ORBIT_NO_TILES_RELAY"
+  wait_for 300 seen "Map tiles aren" || { adb exec-out screencap -p > smoke/6-no-hint.png; fail "no hint when the relay has no tiles"; }
+  adb exec-out screencap -p > smoke/6-hint.png
+fi
+
+# 7. End to end over Tor: an onion service in front of a relay with tiles.
+#    The app talks to it only through Arti, like on a real phone.
+if [ -n "${ORBIT_ONION:-}" ]; then
+  adb shell "run-as app.orbit rm -rf files/tiles"
+  use_relay "$ORBIT_ONION"
+  wait_for 360 has_tiles || { adb exec-out screencap -p > smoke/7-no-tiles.png; adb logcat -d | grep -i "orbit" | tail -40; fail "no map tiles over Tor"; }
+  sleep 20
+  adb exec-out screencap -p > smoke/7-map-tor.png
+  seen "Map tiles aren" && fail "tile hint shown although tiles load over Tor"
+  echo "tiles over Tor: $(tiles)"
+fi
 
 adb logcat -d > smoke/logcat.txt
 # Print any crash of our app straight into the CI log.
