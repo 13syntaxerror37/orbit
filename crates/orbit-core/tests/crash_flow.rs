@@ -49,11 +49,18 @@ fn crash_alert_reaches_circle_and_escalates() {
     dana.on_location(fix(t0 + 10_000, 14.0), ctx(MotionState::Driving)).unwrap();
     assert!(dana.crash_sensing_wanted(t0 + 11_000));
     let impact = t0 + 20_000;
-    let samples = vec![AccelSample { t_ms: impact - 20, g: 1.0 }, AccelSample { t_ms: impact, g: 7.2 }, AccelSample { t_ms: impact + 20, g: 1.3 }];
+    // 100 Hz: a 120 ms crash pulse peaking at 7.2 g.
+    let samples: Vec<AccelSample> = (0..60u64)
+        .map(|i| {
+            let t = impact - 200 + i * 10;
+            let g = if t >= impact - 60 && t < impact + 60 { 1.0 + 6.2 * (std::f32::consts::PI * (t + 60 - impact) as f32 / 120.0).sin() } else { 1.0 };
+            AccelSample { t_ms: t, g }
+        })
+        .collect();
     assert_eq!(dana.on_acceleration(samples, impact + 500).unwrap(), CrashTick::Idle, "waits to see if the car stopped");
     assert_eq!(dana.location_policy(ctx(MotionState::Driving), impact + 600).accuracy, Accuracy::High, "fresh GPS while checking");
     dana.on_location(fix(impact + 8_000, 0.2), ctx(MotionState::Stationary)).unwrap();
-    let detected_at = impact + 20_500;
+    let detected_at = impact + 30_500;
     let CrashTick::Detected { incident } = dana.crash_tick(detected_at).unwrap() else { panic!("crash not detected") };
     assert!(!incident.test);
     assert_eq!(incident.respond_by_ms, detected_at + 60_000);

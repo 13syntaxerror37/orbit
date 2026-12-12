@@ -81,8 +81,8 @@ object CrashGuard : SensorEventListener {
         val sm = ctx.getSystemService(SensorManager::class.java)
         val acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
         if (on) {
-            // ~50 Hz, delivered in batches of up to 1 s.
-            sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME, 1_000_000)
+            // 100 Hz, delivered in batches of up to 1 s.
+            sm.registerListener(this, acc, 10_000, 1_000_000) // 100 Hz: a crash pulse is ~100 ms
         } else {
             sm.unregisterListener(this)
             synchronized(buf) { buf.clear() }
@@ -95,7 +95,7 @@ object CrashGuard : SensorEventListener {
         val wall = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - e.timestamp) / 1_000_000
         val batch = synchronized(buf) {
             buf.add(AccelSample(wall.toULong(), g))
-            if (buf.size >= 50) ArrayList(buf).also { buf.clear() } else null
+            if (buf.size >= 100) ArrayList(buf).also { buf.clear() } else null
         }
         batch?.let { b ->
             scope.launch {

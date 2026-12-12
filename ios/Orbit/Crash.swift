@@ -20,7 +20,7 @@ final class CrashSensor {
     init(model: AppModel) {
         self.model = model
         queue.maxConcurrentOperationCount = 1
-        motion.accelerometerUpdateInterval = 1.0 / 50.0
+        motion.accelerometerUpdateInterval = 1.0 / 100.0 // a crash pulse is ~100 ms
     }
 
     /// Call after every location fix and when the app becomes active.
