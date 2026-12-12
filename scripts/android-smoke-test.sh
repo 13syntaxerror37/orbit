@@ -151,6 +151,91 @@ sleep 5
 adb exec-out screencap -p > smoke/5-map-local.png
 echo "tiles over local relay: $(tiles)"
 
+# 8. A friend in the circle (a scripted second phone on the same relay):
+#    join their circle by invite, see them drive, see their trip on the map,
+#    get their crash alert with the live "unresponsive" timer.
+FRIEND="./target/debug/examples/friend smoke/friend http://127.0.0.1:8080"
+INV=$($FRIEND create "Road trip" "+14155550111") || fail "friend could not create a circle"
+front
+tap "Invite"
+tap "New circle name, or paste an invite"
+adb shell input text "$INV"
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+tap "Join circle"
+sleep 8
+adb exec-out screencap -p > smoke/8a-joined.png
+seen "Road trip" || fail "joined circle not shown"
+tap "Road trip"
+$FRIEND drive 37.7749 -122.4194 4 || fail "friend drive"
+$FRIEND crash || fail "friend crash"
+wait_for 90 seen "Unresponsive for" || { adb exec-out screencap -p > smoke/8b-no-alert.png; fail "friend's crash alert not shown"; }
+adb exec-out screencap -p > smoke/8b-friend-crash.png
+seen "Sam Friend" || fail "friend not listed"
+tapnear() { # tap the node with content-desc $1 on the same row as text $2
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null
+  b=$(python3 - "$1" "$2" <<'PY'
+import re,sys
+x=open('smoke/ui.xml').read()
+def boxes(attr, val):
+    return [tuple(map(int,m.groups())) for m in re.finditer(r'%s="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % (attr, re.escape(val)), x)]
+rows=boxes('text', sys.argv[2])
+best=None
+for b in boxes('content-desc', sys.argv[1]):
+    for r in rows:
+        if b[1] < r[3] and b[3] > r[1]:
+            best=b
+print(f"{(best[0]+best[2])//2} {(best[1]+best[3])//2}" if best else "")
+PY
+)
+  [ -n "$b" ] || fail "no '$1' next to '$2'"
+  adb shell input tap $b
+  sleep 3
+}
+tapnear "Trips" "Sam Friend"
+adb exec-out screencap -p > smoke/8c-friend-trips.png
+seen "Sam Friend's trips" || fail "trips sheet not shown"
+seen " mi · " || seen " km · " || fail "friend's trip not listed"
+b=$(python3 -c "
+import re
+x=open('smoke/ui.xml').read()
+m=re.search(r'text=\"(Today|Yesterday)[^\"]*\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"', x)
+print(f'{(int(m[2])+int(m[4]))//2} {(int(m[3])+int(m[5]))//2}' if m else '')")
+[ -n "$b" ] || fail "no trip row to tap"
+adb shell input tap $b
+sleep 6
+adb exec-out screencap -p > smoke/8d-trip-on-map.png
+seen "trip · tap to close" || fail "trip not drawn on the map"
+tap "$(grep -o 'text="[^"]*trip · tap to close"' smoke/ui.xml | head -1 | sed 's/text="//; s/"$//')"
+
+# 9. Spoofed GPS: the emulator drives ~2 km north. The friend must see the
+#    new position and an (ongoing) trip, and our own Trips list must show it.
+lat=37.7749
+for i in $(seq 1 45); do
+  lat=$(python3 -c "print(round($lat + 40/111195, 6))")
+  adb emu geo fix -122.4194 $lat
+  sleep 3
+done
+sleep 20
+$FRIEND status > smoke/9-friend-view.json
+cat smoke/9-friend-view.json
+python3 - <<'PY' || fail "friend didn't see our drive"
+import json
+v=json.load(open('smoke/9-friend-view.json'))
+me=[m for c in v for m in c['members'] if m['name']=='Smoke Test'][0]
+assert me['lat'] and me['lat'] > 37.785, me
+assert me['trips'], me
+print("friend sees Smoke Test at", me['lat'], "trips", me['trips'])
+PY
+front
+tapnear "Trips" "Smoke Test (you)"
+adb exec-out screencap -p > smoke/9b-my-trips.png
+seen "Your trips" || fail "own trips sheet not shown"
+seen " mi · " || seen " km · " || fail "own trip not listed"
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+$FRIEND ok
+
 # 6. A relay with no tiles (the deployed Oracle relay as it is today) must
 #    show the "Map tiles aren't loading" message, not a silent blank grid.
 if [ -n "${ORBIT_NO_TILES_RELAY:-}" ]; then

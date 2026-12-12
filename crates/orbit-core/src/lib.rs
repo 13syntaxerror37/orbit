@@ -11,12 +11,14 @@ pub mod model;
 pub mod protocol;
 pub mod scheduler;
 pub mod transport;
+pub mod trips;
 pub mod wire;
 
 pub use client::OrbitClient;
 pub use crash::{AccelSample, CrashIncident, CrashPhase, CrashTick, MemberCrash};
 pub use error::OrbitError;
 pub use model::*;
+pub use trips::{Trip, TripPoint};
 pub use scheduler::{policy_for, Accuracy, DeviceContext, LocationPolicy};
 
 #[cfg(feature = "ffi")]

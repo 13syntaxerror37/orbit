@@ -1,0 +1,135 @@
+import SwiftUI
+
+/// Past week of trips for one person, worked out on this phone.
+struct TripsSheet: View {
+    @EnvironmentObject var model: AppModel
+    let circle: CircleSummary
+    let member: Member
+    let onPick: (Trip) -> Void
+    @State private var trips: [Trip]?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(member.id == model.myId ? "Your trips" : "\(member.displayName)'s trips").font(.title.bold())
+            Text("Past 7 days. Worked out on this phone; nothing extra is stored on the relay.").font(.footnote).foregroundStyle(.secondary)
+            if let trips {
+                if trips.isEmpty {
+                    Text("No trips in the past week.").foregroundStyle(.secondary)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            ForEach(trips.indices, id: \.self) { i in
+                                let t = trips[i]
+                                Button { onPick(t) } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(Units.when(t.startMs, t.endMs, ongoing: t.ongoing)).fontWeight(.semibold)
+                                        Text("\(Units.distance(t.distanceM)) · \(Units.duration(t.endMs - t.startMs)) · top \(Units.speed(t.topSpeedMps))")
+                                            .font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                                    .background(RoundedRectangle(cornerRadius: 18).fill(OrbitStyle.card))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            } else {
+                ProgressView()
+            }
+            Spacer()
+        }
+        .padding(24)
+        .task {
+            let c = model.client, cid = circle.id, mid = member.id
+            let t = await Task.detached { (try? c.trips(circleId: cid, memberId: mid, nowMs: AppModel.nowMs())) ?? [] }.value
+            trips = t
+        }
+    }
+}
+
+/// Miles in the US, UK, Liberia and Myanmar; kilometres elsewhere.
+enum Units {
+    static var imperial: Bool { ["US", "GB", "LR", "MM"].contains(Locale.current.region?.identifier ?? "") }
+
+    static func distance(_ m: Double) -> String {
+        if imperial { return String(format: "%.1f mi", m / 1609.344) }
+        return m < 1000 ? "\(Int(m)) m" : String(format: "%.1f km", m / 1000)
+    }
+
+    static func speed(_ mps: Float) -> String { imperial ? "\(Int(mps * 2.23694)) mph" : "\(Int(mps * 3.6)) km/h" }
+
+    static func duration(_ ms: UInt64) -> String {
+        let min = max(1, Int(ms / 60_000))
+        return min < 60 ? "\(min) min" : "\(min / 60) h \(min % 60) min"
+    }
+
+    static func when(_ start: UInt64, _ end: UInt64, ongoing: Bool) -> String {
+        let s = Date(timeIntervalSince1970: Double(start) / 1000), e = Date(timeIntervalSince1970: Double(end) / 1000)
+        let cal = Calendar.current
+        let day = cal.isDateInToday(s) ? "Today" : cal.isDateInYesterday(s) ? "Yesterday" : s.formatted(.dateTime.weekday(.abbreviated))
+        let tf = Date.FormatStyle(date: .omitted, time: .shortened)
+        return "\(day) \(s.formatted(tf)) – \(ongoing ? "now" : e.formatted(tf))"
+    }
+}
+
+extension Notification.Name {
+    static let orbitCIOpenTrips = Notification.Name("orbitCIOpenTrips")
+}
+
+/// Hooks for the simulator test only, driven by launch arguments. None of
+/// them run unless the test passes the argument.
+///   -ciJoin <invite>          join a circle on launch
+///   -ciReport 1               write Documents/ci-report.json every 3 s
+///   -ciOpenTrips "Circle|Name" open someone's trips after 45 s
+@MainActor
+enum CIHarness {
+    static func start(_ model: AppModel) {
+        let d = UserDefaults.standard
+        if let inv = d.string(forKey: "ciJoin"), !inv.isEmpty, !d.bool(forKey: "ciJoined") {
+            d.set(true, forKey: "ciJoined")
+            model.join(invite: inv)
+        }
+        if let o = d.string(forKey: "ciOpenTrips") {
+            let parts = o.split(separator: "|").map(String.init)
+            if parts.count == 2 {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(45))
+                    NotificationCenter.default.post(name: .orbitCIOpenTrips, object: (parts[0], parts[1]))
+                }
+            }
+        }
+        if d.bool(forKey: "ciReport") {
+            Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in Task { @MainActor in write(model) } }
+        }
+    }
+
+    static func write(_ model: AppModel) {
+        let c = model.client
+        let now = AppModel.nowMs()
+        let circles: [[String: Any]] = c.circles().map { ci in
+            [
+                "circle": ci.name,
+                "members": ci.members.map { m -> [String: Any] in
+                    let trips = (try? c.trips(circleId: ci.id, memberId: m.id, nowMs: now)) ?? []
+                    return [
+                        "name": m.displayName,
+                        "me": m.id == c.myId(),
+                        "lat": m.lastFix?.lat ?? 0,
+                        "phone": m.phone ?? "",
+                        "crash": m.crash.map { "\($0.phase)" } ?? "",
+                        "trips_km": trips.map { $0.distanceM / 1000 },
+                    ]
+                },
+            ]
+        }
+        let report: [String: Any] = [
+            "circles": circles,
+            "my_trips_km": ((try? c.trips(circleId: "", memberId: c.myId(), nowMs: now)) ?? []).map { $0.distanceM / 1000 },
+            "tiles_cached": TorTileOverlay.loaded,
+            "error": model.error ?? "",
+        ]
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ci-report.json")
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted]) { try? data.write(to: url) }
+    }
+}

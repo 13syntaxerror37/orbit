@@ -25,7 +25,8 @@ use crate::transport::Transport;
 use crate::wire::SyncRequest;
 
 const STATE_FILE: &str = "orbit.state";
-const MEMBER_HISTORY_MAX: usize = 2_000;
+/// Safety cap; history is normally limited by age and thinned (see trips.rs).
+const MEMBER_HISTORY_MAX: usize = 20_000;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct MemberState {
@@ -334,6 +335,9 @@ impl OrbitClient {
             // Own history stays on this device only.
             st.my_history.push(fix);
             prune_history(&mut st.my_history, st.history_retention_days, now);
+            if st.my_history.len() % 50 == 0 {
+                crate::trips::compact(&mut st.my_history, now);
+            }
 
             // A crash alert shares location even while paused, like SOS.
             let sharing = matches!(st.sharing, SharingState::Sharing) || st.sos.is_some() || st.ext.my_crash.is_some();
@@ -341,6 +345,15 @@ impl OrbitClient {
                 return Ok(false);
             }
             let mut urgent = st.sos.is_some() || st.ext.my_crash.is_some();
+            // Show yourself on your own map and member list.
+            let me = st.identity.public_id();
+            for c in st.circles.iter_mut() {
+                if let Some(m) = c.members.get_mut(&me) {
+                    m.last_fix = Some(fix);
+                    m.last_seen_ms = Some(now);
+                    m.battery_pct = fix.battery_pct.or(m.battery_pct);
+                }
+            }
 
             // Geofences are evaluated on-device; only the transition is sent.
             for i in 0..st.circles.len() {
@@ -628,6 +641,20 @@ impl OrbitClient {
         Ok(m.history.iter().filter(|f| f.timestamp_ms >= since_ms).copied().collect())
     }
 
+    /// Trips over the past week, newest first. For yourself they come from
+    /// this phone's own history; for others from the encrypted location
+    /// updates this phone received. Nothing extra is stored on the relay.
+    pub fn trips(&self, circle_id: String, member_id: String, now_ms: u64) -> Result<Vec<crate::trips::Trip>, OrbitError> {
+        let st = self.state.lock().unwrap();
+        let since = now_ms.saturating_sub(crate::trips::TRIP_DAYS * 86_400_000);
+        if member_id == st.identity.public_id() {
+            return Ok(crate::trips::trips(&st.my_history, since, now_ms));
+        }
+        let c = find(&st.circles, &circle_id)?;
+        let m = c.members.get(&member_id).ok_or_else(|| OrbitError::NotFound("member".into()))?;
+        Ok(crate::trips::trips(&m.history, since, now_ms))
+    }
+
     pub fn set_history_retention_days(&self, days: u32) -> Result<(), OrbitError> {
         self.mutate(|st| {
             st.history_retention_days = days.clamp(1, 365);
@@ -861,8 +888,15 @@ fn handle_circle(st: &mut State, ci: usize, me: &str, sender: &str, msg: CircleM
         }
         CircleMessage::Locations { fixes } => {
             let m = c.members.get_mut(&sid).unwrap();
+            let before = m.history.len();
             for f in &fixes {
-                m.history.push(*f);
+                // Late (store-and-send) batches can arrive out of order.
+                let at = m.history.partition_point(|h| h.timestamp_ms <= f.timestamp_ms);
+                m.history.insert(at, *f);
+            }
+            prune_history(&mut m.history, crate::trips::TRIP_DAYS as u32, now_ms);
+            if m.history.len() / 50 != before / 50 {
+                crate::trips::compact(&mut m.history, now_ms);
             }
             if m.history.len() > MEMBER_HISTORY_MAX {
                 let cut = m.history.len() - MEMBER_HISTORY_MAX;

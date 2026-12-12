@@ -6,14 +6,16 @@ struct ContentView: View {
     @State private var selected = 0
     @State private var sheet: Sheet?
     @State private var focus: Member?
-    enum Sheet: String, Identifiable { case circles, places, safety; var id: String { rawValue } }
+    @State private var tripsFor: Member?
+    @State private var shownTrip: Trip?
+    enum Sheet: String, Identifiable { case circles, places, safety, trips; var id: String { rawValue } }
 
     private var circle: CircleSummary? { model.circles.indices.contains(selected) ? model.circles[selected] : nil }
     private var paused: Bool { if case .paused = model.sharing { return true } else { return false } }
 
     var body: some View {
         ZStack(alignment: .top) {
-            OrbitMapView(client: model.client, members: circle?.members ?? [], places: circle?.places ?? [], focus: focus)
+            OrbitMapView(client: model.client, members: circle?.members ?? [], places: circle?.places ?? [], focus: focus, trip: shownTrip)
                 .ignoresSafeArea()
 
             // Floating top bar: circle switcher and the always-visible sharing status.
@@ -59,7 +61,22 @@ struct ContentView: View {
 
             VStack { Spacer(); bottomCard }.ignoresSafeArea(edges: .bottom)
 
+            if let t = shownTrip {
+                Button { shownTrip = nil } label: {
+                    Text("\(Units.distance(t.distanceM)) trip · tap to close").font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(Capsule().fill(.regularMaterial)).shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                }
+                .foregroundStyle(.primary).padding(.top, 64)
+            }
+
             if let i = model.crashIncident { CrashOverlay(incident: i).transition(.opacity).zIndex(10) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .orbitCIOpenTrips)) { n in
+            // CI only: select a circle and open someone's trips for a screenshot.
+            guard let (circleName, memberName) = n.object as? (String, String) else { return }
+            if let i = model.circles.firstIndex(where: { $0.name == circleName }) { selected = i }
+            if let m = circle?.members.first(where: { $0.displayName == memberName }) { tripsFor = m; sheet = .trips }
         }
         .sheet(item: $sheet) { s in
             Group {
@@ -67,6 +84,7 @@ struct ContentView: View {
                 case .circles: CirclesSheet(circle: circle)
                 case .places: if let c = circle { PlacesSheet(circle: c) }
                 case .safety: SafetySheet()
+                case .trips: if let c = circle, let m = tripsFor { TripsSheet(circle: c, member: m) { t in shownTrip = t; focus = nil; sheet = nil } }
                 }
             }
             .presentationDetents([.medium, .large])
@@ -99,7 +117,7 @@ struct ContentView: View {
                 ScrollView {
                     VStack(spacing: 8) {
                         ForEach(c.members, id: \.id) { m in
-                            MemberCard(member: m, circle: c).onTapGesture { focus = m }
+                            MemberCard(member: m, circle: c, onTrips: { tripsFor = m; sheet = .trips }).onTapGesture { focus = m; shownTrip = nil }
                         }
                     }
                 }
@@ -145,6 +163,7 @@ struct MemberCard: View {
     @EnvironmentObject var model: AppModel
     let member: Member
     let circle: CircleSummary
+    var onTrips: () -> Void = {}
 
     private var paused: Bool { if case .paused = member.sharing { return true } else { return false } }
 
@@ -172,6 +191,7 @@ struct MemberCard: View {
                     .background(Capsule().fill(b <= 20 ? OrbitStyle.sos.opacity(0.12) : Color(uiColor: .systemBackground)))
                     .foregroundStyle(b <= 20 ? OrbitStyle.sos : .secondary)
             }
+            SmallRound(icon: "calendar", label: "Trips", action: onTrips)
             if member.id != model.myId {
                 SmallRound(icon: "play.fill", label: "Live") {
                     model.run { try $0.requestLive(circleId: circle.id, memberId: member.id, nowMs: AppModel.nowMs()) }
@@ -322,6 +342,7 @@ struct OrbitMapView: UIViewRepresentable {
     let members: [Member]
     let places: [Place]
     let focus: Member?
+    var trip: Trip? = nil
 
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
@@ -345,6 +366,14 @@ struct OrbitMapView: UIViewRepresentable {
             return a
         }
         map.addAnnotations(pins)
+        map.removeOverlays(map.overlays.filter { $0 is MKPolyline })
+        if let t = trip, t.path.count >= 2 {
+            let coords = t.path.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+            let line = MKPolyline(coordinates: coords, count: coords.count)
+            map.addOverlay(line, level: .aboveLabels)
+            map.setVisibleMapRect(line.boundingMapRect, edgePadding: UIEdgeInsets(top: 120, left: 40, bottom: 320, right: 40), animated: true)
+            return
+        }
         if let f = focus?.lastFix {
             map.setRegion(MKCoordinateRegion(center: .init(latitude: f.lat, longitude: f.lon), latitudinalMeters: 1200, longitudinalMeters: 1200), animated: true)
         } else if !context.coordinator.centered, !pins.isEmpty {
@@ -371,6 +400,13 @@ struct OrbitMapView: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let t = overlay as? MKTileOverlay { return MKTileOverlayRenderer(tileOverlay: t) }
+            if let l = overlay as? MKPolyline {
+                let r = MKPolylineRenderer(polyline: l)
+                r.strokeColor = UIColor(OrbitStyle.accent)
+                r.lineWidth = 6
+                r.lineCap = .round
+                return r
+            }
             if let c = overlay as? MKCircle {
                 let r = MKCircleRenderer(circle: c)
                 r.fillColor = UIColor(OrbitStyle.accent).withAlphaComponent(0.12)

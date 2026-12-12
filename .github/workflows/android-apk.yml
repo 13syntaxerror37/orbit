@@ -69,8 +69,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Build relay
-        run: cargo build -p orbit-relay
+      - name: Build relay and the scripted friend phone
+        run: cargo build -p orbit-relay && cargo build -p orbit-core --example friend --no-default-features
 
       - name: Enable KVM
         run: |

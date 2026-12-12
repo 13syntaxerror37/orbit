@@ -4,6 +4,8 @@ import MapKit
 /// relay, with an on-disk cache. No tile server sees your IP or map area.
 final class TorTileOverlay: MKTileOverlay {
     private let client: OrbitClient
+    /// Tiles drawn so far (the simulator test checks the map really loads).
+    static var loaded = 0
 
     init(client: OrbitClient) {
         self.client = client
@@ -16,7 +18,9 @@ final class TorTileOverlay: MKTileOverlay {
         let c = client
         Task.detached(priority: .utility) {
             do {
-                result(try c.fetchMapTile(z: UInt8(path.z), x: UInt32(path.x), y: UInt32(path.y)), nil)
+                let data = try c.fetchMapTile(z: UInt8(path.z), x: UInt32(path.x), y: UInt32(path.y))
+                TorTileOverlay.loaded += 1
+                result(data, nil)
             } catch {
                 result(nil, error)
             }

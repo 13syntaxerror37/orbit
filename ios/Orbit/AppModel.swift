@@ -32,6 +32,14 @@ final class AppModel: ObservableObject {
         client = try! OrbitClient.open(dataDir: dir.path, storageKey: KeychainKey.get(), displayName: name, relay: relay)
         refresh()
         watchConnectivity()
+        // While on screen, check for friends' updates every 15 s so the map is live.
+        Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isForeground else { return }
+                Task.detached { await self.sync() }
+            }
+        }
+        Task { @MainActor in CIHarness.start(self) }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .criticalAlert]) { _, _ in }
     }
 
@@ -93,7 +101,10 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private(set) var isForeground = true
+
     func setForeground(_ active: Bool) {
+        isForeground = active
         let c = client
         Task.detached { c.setNetworkActive(active: active) }
         location.foreground = active

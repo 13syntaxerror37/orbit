@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Place
@@ -57,6 +58,9 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.util.BoundingBox
+import uniffi.orbit.Trip
 import uniffi.orbit.CircleSummary
 import uniffi.orbit.normalizeRelayAddress
 import uniffi.orbit.Member
@@ -189,12 +193,22 @@ class MainActivity : ComponentActivity() {
         var sos by remember { mutableStateOf(false) }
         var sheet by remember { mutableStateOf<String?>(null) }
         var focus by remember { mutableStateOf<Member?>(null) }
+        var tripsFor by remember { mutableStateOf<Member?>(null) }
+        var shownTrip by remember { mutableStateOf<Trip?>(null) }
         LaunchedEffect(Unit) {
             withContext(Dispatchers.IO) {
                 app.events.circles.value = app.client.circles()
                 sharing = app.client.sharingState(); sos = app.client.sosActive()
             }
             permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.POST_NOTIFICATIONS))
+        }
+        // While the app is on screen, check for friends' updates every 15 s so
+        // the map is live. In the background only the OS-scheduled sync runs.
+        LaunchedEffect(Unit) {
+            while (true) {
+                kotlinx.coroutines.delay(15_000)
+                if (visible) withContext(Dispatchers.IO) { runCatching { syncNow() } }
+            }
         }
         val circle = circles.getOrNull(selected)
         val paused = sharing is SharingState.Paused
@@ -208,7 +222,8 @@ class MainActivity : ComponentActivity() {
             sheetShadowElevation = 12.dp,
             sheetContent = {
                 SheetContent(circle, sos,
-                    onFocus = { focus = it },
+                    onFocus = { focus = it; shownTrip = null },
+                    onTrips = { tripsFor = it; sheet = "trips" },
                     onCheckIn = { circle?.let { c -> io { app.client.checkIn(c.id, "I'm here"); syncNow() } } },
                     onPlaces = { sheet = "places" },
                     onInvite = { sheet = "circles" },
@@ -217,7 +232,7 @@ class MainActivity : ComponentActivity() {
             },
         ) { _ ->
             Box(Modifier.fillMaxSize()) {
-                OrbitMap(circle, focus)
+                OrbitMap(circle, focus, shownTrip)
                 var tilesBroken by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     while (true) {
@@ -276,13 +291,21 @@ class MainActivity : ComponentActivity() {
             "circles" -> CirclesSheet(circle) { sheet = null }
             "places" -> circle?.let { PlacesSheet(it) { sheet = null } }
             "safety" -> SafetySheet { sheet = null }
+            "trips" -> if (circle != null && tripsFor != null) TripsSheet(circle, tripsFor!!, close = { sheet = null }) { t -> shownTrip = t; focus = null; sheet = null }
+        }
+        shownTrip?.let { t ->
+            Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = 64.dp), contentAlignment = Alignment.TopCenter) {
+                Surface(onClick = { shownTrip = null }, shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
+                    Text("${Units.distance(t.distanceM)} trip · tap to close", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
     }
 
     @Composable
     private fun SheetContent(
         circle: CircleSummary?, sos: Boolean,
-        onFocus: (Member) -> Unit, onCheckIn: () -> Unit, onPlaces: () -> Unit, onInvite: () -> Unit, onSos: () -> Unit,
+        onFocus: (Member) -> Unit, onTrips: (Member) -> Unit, onCheckIn: () -> Unit, onPlaces: () -> Unit, onInvite: () -> Unit, onSos: () -> Unit,
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp)) {
             // Quick actions: round icon buttons with labels.
@@ -298,7 +321,7 @@ class MainActivity : ComponentActivity() {
                 Text("${circle.members.size} in ${circle.name}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-                    items(circle.members, key = { it.id }) { m -> MemberCard(circle, m) { onFocus(m) } }
+                    items(circle.members, key = { it.id }) { m -> MemberCard(circle, m, onTrips = { onTrips(m) }) { onFocus(m) } }
                 }
             }
         }
@@ -315,7 +338,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun MemberCard(c: CircleSummary, m: Member, onClick: () -> Unit) {
+    private fun MemberCard(c: CircleSummary, m: Member, onTrips: () -> Unit, onClick: () -> Unit) {
         val me = m.id == app.client.myId()
         val place = c.places.firstOrNull { it.id == m.atPlace }?.name
         val paused = m.sharing is SharingState.Paused
@@ -340,6 +363,8 @@ class MainActivity : ComponentActivity() {
                     Text(status, style = MaterialTheme.typography.bodySmall, color = if (m.sosActive) OrbitColors.Sos else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 m.batteryPct?.let { BatteryChip(it.toInt()) }
+                Spacer(Modifier.width(6.dp))
+                SmallRound(Icons.Filled.DateRange, "Trips", onClick = onTrips)
                 if (!me) {
                     Spacer(Modifier.width(6.dp))
                     SmallRound(Icons.Filled.PlayArrow, "Live") { io { app.client.requestLive(c.id, m.id, now()); syncNow() } }
@@ -438,7 +463,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun OrbitMap(circle: CircleSummary?, focus: Member?) {
+    private fun OrbitMap(circle: CircleSummary?, focus: Member?, trip: Trip?) {
         var centered by remember(circle?.id) { mutableStateOf(false) }
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -465,6 +490,18 @@ class MainActivity : ComponentActivity() {
                         icon = AvatarMarker.drawable(map.resources, m.id, m.displayName, m.sosActive, m.sharing is SharingState.Paused)
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                     })
+                }
+                if (trip != null && trip.path.size >= 2) {
+                    val pts = trip.path.map { GeoPoint(it.lat, it.lon) }
+                    map.overlays.add(0, Polyline(map).apply {
+                        setPoints(pts)
+                        outlinePaint.color = android.graphics.Color.rgb(20, 150, 130)
+                        outlinePaint.strokeWidth = 12f
+                        outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    })
+                    map.post { map.zoomToBoundingBox(BoundingBox.fromGeoPoints(pts).increaseByScale(1.3f), true) }
+                    map.invalidate()
+                    return@AndroidView
                 }
                 val target = focus?.lastFix ?: if (!centered) circle?.members?.firstNotNullOfOrNull { it.lastFix } else null
                 target?.let {
@@ -522,6 +559,41 @@ class MainActivity : ComponentActivity() {
                     }
                     TextButton(onClick = { io { app.client.leaveCircle(circle.id); syncNow() }; close() }, shape = CircleShape,
                         modifier = Modifier.fillMaxWidth()) { Text("Leave ${circle.name}", color = OrbitColors.Sos) }
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun TripsSheet(circle: CircleSummary, m: Member, close: () -> Unit, onPick: (Trip) -> Unit) {
+        var trips by remember { mutableStateOf<List<Trip>?>(null) }
+        LaunchedEffect(m.id) {
+            trips = withContext(Dispatchers.IO) { runCatching { app.client.trips(circle.id, m.id, now()) }.getOrDefault(emptyList()) }
+        }
+        val me = m.id == app.client.myId()
+        ModalBottomSheet(onDismissRequest = close, shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
+            Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (me) "Your trips" else "${m.displayName}'s trips", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("Past 7 days. Worked out on this phone; nothing extra is stored on the relay.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                when {
+                    trips == null -> Text("Loading…")
+                    trips!!.isEmpty() -> Text("No trips in the past week.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 480.dp)) {
+                        items(trips!!.size) { i ->
+                            val t = trips!![i]
+                            Surface(onClick = { onPick(t) }, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp)) {
+                                    Text(Units.when_(t.startMs.toLong(), t.endMs.toLong(), t.ongoing), fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "${Units.distance(t.distanceM)} · ${Units.duration(t.endMs.toLong() - t.startMs.toLong())} · top ${Units.speed(t.topSpeedMps)}",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

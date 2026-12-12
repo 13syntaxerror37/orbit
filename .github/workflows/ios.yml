@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: ios
   cancel-in-progress: true
@@ -66,6 +69,71 @@ jobs:
           xcrun simctl spawn "$DEV" log show --last 3m --style compact --predicate 'process == "Orbit"' > ios-app-log.txt || true
           # Fail if the app crashed (no longer running).
           xcrun simctl spawn "$DEV" launchctl list | grep -i "$BID"
+
+      - name: Build the scripted friend phone
+        run: cargo build -p orbit-core --example friend --no-default-features
+
+      # End to end on the simulator: map tiles through the relay, join a
+      # friend's circle by invite, see their drive as a trip and their crash
+      # alert, and drive the simulator itself along a spoofed GPS route.
+      - name: End-to-end test with a friend, trips, crash alert and spoofed GPS
+        run: |
+          set -x
+          ./target/debug/orbit-relay --listen 127.0.0.1:8081 \
+            --tiles 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' > relay2.log 2>&1 &
+          sleep 2
+          DEV=$(xcrun simctl list devices booted -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for v in d.values() for x in v))")
+          APP=$(find ios/build/Build/Products -name 'Orbit.app' -maxdepth 3 | head -1)
+          BID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
+          FRIEND="./target/debug/examples/friend friend-ios http://127.0.0.1:8081"
+          INV=$($FRIEND create "Road trip" "+14155550111")
+          xcrun simctl terminate "$DEV" "$BID" || true
+          xcrun simctl uninstall "$DEV" "$BID"; xcrun simctl install "$DEV" "$APP"
+          xcrun simctl privacy "$DEV" grant location "$BID" || true
+          xcrun simctl location "$DEV" set 37.7749,-122.4194
+          xcrun simctl launch "$DEV" "$BID" -displayName "iOS Tester" -relay "http://127.0.0.1:8081" \
+            -ciJoin "$INV" -ciReport 1 -ciOpenTrips "Road trip|Sam Friend"
+          sleep 15
+          $FRIEND drive 37.7749 -122.4194 4
+          $FRIEND crash
+          # Drive the simulator ~1.7 km north at 13 m/s.
+          xcrun simctl location "$DEV" start --speed=13 37.7749,-122.4194 37.7900,-122.4194
+          sleep 40
+          xcrun simctl io "$DEV" screenshot ios-2-friend-trips.png
+          sleep 110
+          xcrun simctl io "$DEV" screenshot ios-3-after-drive.png
+          xcrun simctl location "$DEV" clear || true
+          DATA=$(xcrun simctl get_app_container "$DEV" "$BID" data)
+          cp "$DATA/Documents/ci-report.json" ios-report.json
+          cat ios-report.json
+          $FRIEND status > ios-friend-view.json; cat ios-friend-view.json
+          xcrun simctl spawn "$DEV" launchctl list | grep -i "$BID" || { echo "APP CRASHED"; exit 1; }
+          python3 - <<'PY'
+          import json
+          r = json.load(open('ios-report.json'))
+          assert r['tiles_cached'] > 0, "no map tiles drawn"
+          road = [c for c in r['circles'] if c['circle'] == 'Road trip']
+          assert road, "did not join the friend's circle"
+          sam = [m for m in road[0]['members'] if m['name'] == 'Sam Friend'][0]
+          assert sam['trips_km'] and sam['trips_km'][0] > 2.5, sam
+          assert sam['crash'].lower().startswith('checking') or sam['crash'].lower().startswith('needshelp'), sam
+          assert sam['phone'], sam
+          me = [m for m in road[0]['members'] if m['me']][0]
+          assert me['lat'] > 37.78, me
+          assert r['my_trips_km'], "own drive not seen as a trip"
+          v = json.load(open('ios-friend-view.json'))
+          tester = [m for c in v for m in c['members'] if m['name'] == 'iOS Tester'][0]
+          assert tester['lat'] and tester['lat'] > 37.78, tester
+          print("iOS end-to-end checks passed")
+          PY
+
+      - name: Publish screenshots
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view test-screenshots >/dev/null 2>&1 || gh release create test-screenshots --prerelease --title "Emulator test screenshots" --notes "Latest emulator test screenshots."
+          for f in ios-*.png; do [ -f "$f" ] && gh release upload test-screenshots "$f" --clobber; done
 
       - uses: actions/upload-artifact@v4
         if: always()
