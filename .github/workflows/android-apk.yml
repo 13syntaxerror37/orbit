@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the APK as the test build if every test passes"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -118,7 +123,8 @@ jobs:
 
   release:
     needs: [build, emulator-test]
-    if: github.ref == 'refs/heads/main'
+    # Only on request, after the Android and iOS tests have both been checked.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
