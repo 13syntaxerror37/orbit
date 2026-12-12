@@ -124,9 +124,10 @@ wait_for() { # wait_for <seconds> <command...>: retry every 10 s
   return 1
 }
 has_tiles() { [ "$(tiles)" -gt 0 ] 2>/dev/null; }
-close_sheet() { adb shell input keyevent KEYCODE_BACK; sleep 2; }
+front() { adb shell am start -W -n app.orbit/.MainActivity >/dev/null; sleep 3; }
 # Switch relay through Safety > Relay server, the way a person would.
 use_relay() {
+  front
   tapdesc "Safety"
   for _ in 1 2 3; do adb shell input swipe 540 1900 540 500 300; sleep 1; done
   adb exec-out screencap -p > smoke/relay-field.png
@@ -143,7 +144,6 @@ use_relay() {
 }
 
 # 5. Map tiles over the plain local relay: the map must actually draw tiles.
-close_sheet
 wait_for 90 has_tiles || { adb exec-out screencap -p > smoke/5-no-tiles.png; tail -20 smoke/relay.log; fail "no map tiles over the local relay"; }
 sleep 5
 adb exec-out screencap -p > smoke/5-map-local.png

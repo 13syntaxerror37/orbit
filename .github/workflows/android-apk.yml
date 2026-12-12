@@ -106,6 +106,16 @@ jobs:
           name: android-test-run
           path: smoke/
 
+      # Screenshots also go to a "test-screenshots" release so they can be
+      # checked without an Actions artifact download.
+      - name: Publish screenshots
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view test-screenshots >/dev/null 2>&1 || gh release create test-screenshots --prerelease --title "Emulator test screenshots" --notes "Latest emulator test screenshots."
+          gh release upload test-screenshots smoke/*.png --clobber
+
   release:
     needs: [build, emulator-test]
     if: github.ref == 'refs/heads/main'
