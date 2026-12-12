@@ -218,6 +218,29 @@ class MainActivity : ComponentActivity() {
         ) { _ ->
             Box(Modifier.fillMaxSize()) {
                 OrbitMap(circle, focus)
+                var tilesBroken by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        tilesBroken = TorTileProvider.failed >= 4 && TorTileProvider.loaded == 0
+                        kotlinx.coroutines.delay(2_000)
+                    }
+                }
+                if (tilesBroken) {
+                    Surface(
+                        onClick = { sheet = "safety" },
+                        shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp,
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
+                    ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Map tiles aren't loading", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Your relay isn't serving map tiles. Locations still work. Tap to set a relay that has maps turned on." +
+                                    (TorTileProvider.lastError?.let { "\n\n($it)" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
                 // Floating top bar: circle switcher + always-visible sharing status.
                 Column(
                     Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),

@@ -362,6 +362,8 @@ struct SafetySheet: View {
     @State private var enabled = true
     @State private var phone = ""
     @State private var error: String?
+    @State private var relay = AppModel.relay
+    @State private var relaySaved = false
 
     var body: some View {
         ScrollView {
@@ -390,6 +392,19 @@ struct SafetySheet: View {
                 Text("Try it").fontWeight(.semibold)
                 Text("Runs the real alert. Your circles see it marked as a test, and nothing is dialled.").font(.footnote).foregroundStyle(.secondary)
                 Button("Test crash alert") { model.crash.startTest(); dismiss() }.buttonStyle(PillButtonStyle(color: OrbitStyle.sos))
+                Divider()
+                Text("Relay server").fontWeight(.semibold)
+                Text("The .onion address of your relay. Everyone in a circle must use the same one.").font(.footnote).foregroundStyle(.secondary)
+                TextField("Relay address", text: $relay).textFieldStyle(RoundedFieldStyle())
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                let clean = normalizeRelayAddress(input: relay)
+                Button("Use this relay") {
+                    if let clean { UserDefaults.standard.set(clean, forKey: "relay"); relaySaved = true }
+                }.buttonStyle(PillButtonStyle()).disabled(clean == nil || clean == AppModel.relay)
+                if relaySaved {
+                    Text("Saved. Close Orbit from the app switcher and open it again to connect to the new relay.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             .padding(24)
         }

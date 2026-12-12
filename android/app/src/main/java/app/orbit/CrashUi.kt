@@ -218,9 +218,11 @@ fun SafetySheet(close: () -> Unit) {
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { enabled = client.crashDetectionEnabled(); phone = client.myPhone() ?: "" }
     }
-    ModalBottomSheet(onDismissRequest = close, shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
+    var relay by remember { mutableStateOf(OrbitApp.relayAddress(ctx)) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = close, sheetState = sheetState, shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
         Column(
-            Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp).verticalScroll(rememberScrollState()),
+            Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("Safety", fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -264,6 +266,20 @@ fun SafetySheet(close: () -> Unit) {
                     runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + ctx.packageName))) }
                 }) { Text("Allow the crash alert to show over the lock screen") }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Text("Relay server", fontWeight = FontWeight.SemiBold)
+            Text("The .onion address of your relay. Everyone in a circle must use the same one. Changing it restarts Orbit.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val cleanRelay = remember(relay) { uniffi.orbit.normalizeRelayAddress(relay) }
+            OutlinedTextField(
+                relay, { relay = it }, label = { Text("Relay address") }, singleLine = true,
+                shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(), isError = relay.isNotBlank() && cleanRelay == null,
+            )
+            OutlinedButton(
+                onClick = { cleanRelay?.let { OrbitApp.changeRelay(ctx, it) } },
+                enabled = cleanRelay != null && cleanRelay != OrbitApp.relayAddress(ctx),
+                shape = CircleShape, modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) { Text("Use this relay") }
         }
     }
 }

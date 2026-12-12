@@ -14,14 +14,15 @@ import org.osmdroid.util.MapTileIndex
  */
 class TorTileProvider : MapTileModuleProviderBase(2, 40) {
     override fun getTileLoader(): TileLoader = object : TileLoader() {
-        override fun loadTile(index: Long): Drawable? = runCatching {
+        override fun loadTile(index: Long): Drawable? = runCatching<Drawable> {
             val bytes = OrbitApp.instance.client.fetchMapTile(
                 MapTileIndex.getZoom(index).toUByte(),
                 MapTileIndex.getX(index).toUInt(),
                 MapTileIndex.getY(index).toUInt(),
             )
-            BitmapDrawable(OrbitApp.instance.resources, BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
-        }.getOrNull()
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("relay sent something that isn't an image")
+            BitmapDrawable(OrbitApp.instance.resources, bmp)
+        }.onSuccess { loaded++ }.onFailure { failed++; lastError = it.message }.getOrNull()
     }
 
     override fun getUsesDataConnection() = true
@@ -32,6 +33,11 @@ class TorTileProvider : MapTileModuleProviderBase(2, 40) {
     override fun setTileSource(tileSource: ITileSource?) {}
 
     companion object {
+        /** Counters the map screen reads to explain a blank map. */
+        @Volatile var loaded = 0
+        @Volatile var failed = 0
+        @Volatile var lastError: String? = null
+
         /** Only used for tile size/zoom metadata; no URL is ever contacted. */
         val SOURCE = XYTileSource("OrbitTor", 0, 19, 256, ".png", arrayOf())
     }

@@ -113,7 +113,17 @@ impl OrbitClient {
         std::fs::create_dir_all(&dir)?;
         let path = dir.join(STATE_FILE);
         let state = if path.exists() {
-            load(&path, &storage_key)?
+            let mut st = load(&path, &storage_key)?;
+            if !relay.is_empty() && st.relay != relay {
+                // Moved to another relay: its mailboxes start empty, so read
+                // from the beginning and hand out invites for the new one.
+                st.relay = relay.to_string();
+                st.inbox_cursor = 0;
+                for c in st.circles.iter_mut() {
+                    c.cursor = 0;
+                }
+            }
+            st
         } else {
             State {
                 identity: Identity::generate(),

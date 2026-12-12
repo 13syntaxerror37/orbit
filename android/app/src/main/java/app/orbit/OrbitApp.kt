@@ -93,6 +93,14 @@ class OrbitApp : Application() {
                 .putString("display_name", name).putString("relay", relay).apply()
         }
 
+        /** Save a new relay and restart, so the Rust core reconnects to it. */
+        fun changeRelay(ctx: Context, relay: String) {
+            ctx.getSharedPreferences("orbit", Context.MODE_PRIVATE).edit().putString("relay", relay).commit()
+            val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
+            ctx.startActivity(android.content.Intent.makeRestartActivityTask(launch.component))
+            Runtime.getRuntime().exit(0)
+        }
+
         fun relayAddress(ctx: Context): String =
             ctx.getSharedPreferences("orbit", Context.MODE_PRIVATE).getString("relay", null) ?: BuildConfig.RELAY
     }
