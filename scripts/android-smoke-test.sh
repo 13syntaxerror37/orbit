@@ -16,6 +16,38 @@ adb install -r "$APK" || fail "install"
 adb logcat -c
 for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS; do adb shell pm grant app.orbit android.permission.$p; done
 
+# 0. Setup link: tapping orbit://relay/<address> opens setup with the relay
+#    already filled in, so only a name is needed. Then wipe the app and do
+#    the manual setup below as well.
+seen0() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null; grep -q "$1" smoke/ui.xml; }
+adb shell am start -W -a android.intent.action.VIEW -d "orbit://relay/10.0.2.2:8080" app.orbit || fail "setup link did not open Orbit"
+sleep 8
+adb exec-out screencap -p > smoke/0-setup-link.png
+seen0 "Relay set from your link" || fail "setup link did not fill in the relay"
+seen0 "Relay address (http" && fail "relay field still asked for after a setup link"
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null
+b=$(python3 -c "
+import re
+x=open('smoke/ui.xml').read()
+m=re.search(r'text=\"Your name\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"', x)
+print(f'{(int(m[1])+int(m[3]))//2} {(int(m[2])+int(m[4]))//2}' if m else '')")
+[ -n "$b" ] || fail "no name field on link setup"
+adb shell input tap $b; sleep 1
+adb shell input text "Link%sUser"
+adb shell input keyevent KEYCODE_BACK; sleep 1
+b=$(python3 -c "
+import re
+x=open('smoke/ui.xml').read()
+m=re.search(r'text=\"Continue\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"', x)
+print(f'{(int(m[1])+int(m[3]))//2} {(int(m[2])+int(m[4]))//2}' if m else '')")
+adb shell input tap $b
+sleep 10
+adb shell "run-as app.orbit cat shared_prefs/orbit.xml" > smoke/prefs0.xml
+grep -q '>http://10.0.2.2:8080<' smoke/prefs0.xml && grep -q '>Link User<' smoke/prefs0.xml || fail "link setup not saved: $(cat smoke/prefs0.xml)"
+adb exec-out screencap -p > smoke/0b-after-link-setup.png
+adb shell pm clear app.orbit
+for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS; do adb shell pm grant app.orbit android.permission.$p; done
+
 # 1. First launch shows the setup screen.
 adb shell am start -W -n app.orbit/.MainActivity || fail "launch"
 sleep 8

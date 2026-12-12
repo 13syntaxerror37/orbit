@@ -24,7 +24,7 @@ targets:
         UIBackgroundModes: [location, fetch, processing]
         BGTaskSchedulerPermittedIdentifiers: [app.orbit.sync]
         CFBundleURLTypes:
-          - CFBundleURLSchemes: [orbit1]
+          - CFBundleURLSchemes: [orbit1, orbit]
         OrbitRelay: "http://REPLACE_WITH_YOUR_RELAY.onion"
     settings:
       base:

@@ -74,6 +74,55 @@ pub fn normalize_relay_address(input: String) -> Option<String> {
     })
 }
 
+/// Web page that turns a tap into "open Orbit with this relay". The relay
+/// address goes after `#`, which browsers never send to the web server.
+pub const RELAY_LINK_PAGE: &str = "https://13syntaxerror37.github.io/orbit/join/";
+
+/// The tappable setup link for a relay, to send to friends.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn relay_link(relay: String) -> Option<String> {
+    let r = normalize_relay_address(relay)?;
+    Some(format!("{RELAY_LINK_PAGE}#{}", r.trim_start_matches("http://")))
+}
+
+/// The relay inside a setup link: `orbit://relay/<address>` (what the web
+/// page opens) or the web page link itself. `None` for anything else.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn relay_from_link(link: String) -> Option<String> {
+    let l = link.trim();
+    let addr = if let Some(rest) = l.strip_prefix("orbit://relay/") {
+        rest
+    } else if let Some(rest) = l.strip_prefix(RELAY_LINK_PAGE) {
+        rest.trim_start_matches('#')
+    } else {
+        return None;
+    };
+    normalize_relay_address(addr.split(['?', '#']).next().unwrap_or("").to_string())
+}
+
+#[cfg(test)]
+mod relay_link_tests {
+    use super::*;
+    const ONION: &str = "a6llzyrscy2usmc7gwzemncamspqg5ky5kfiyrl3fptewvujhqtxjqyd.onion";
+
+    #[test]
+    fn round_trip() {
+        let link = relay_link(format!("http://{ONION}")).unwrap();
+        assert_eq!(link, format!("https://13syntaxerror37.github.io/orbit/join/#{ONION}"));
+        assert_eq!(relay_from_link(link), Some(format!("http://{ONION}")));
+        assert_eq!(relay_from_link(format!("orbit://relay/{ONION}")), Some(format!("http://{ONION}")));
+        assert_eq!(relay_from_link(format!("orbit://relay/{ONION}/")), Some(format!("http://{ONION}")));
+        assert_eq!(relay_from_link("orbit://relay/10.0.2.2:8080".into()), Some("http://10.0.2.2:8080".into()));
+    }
+
+    #[test]
+    fn rejects_other_links() {
+        assert_eq!(relay_from_link("orbit://relay/example.com".into()), None);
+        assert_eq!(relay_from_link("https://evil.example/join/#x.onion".into()), None);
+        assert_eq!(relay_from_link("orbit1:abc".into()), None);
+    }
+}
+
 #[cfg(test)]
 mod relay_address_tests {
     use super::normalize_relay_address as n;

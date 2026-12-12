@@ -63,6 +63,8 @@ import org.osmdroid.util.BoundingBox
 import uniffi.orbit.Trip
 import uniffi.orbit.CircleSummary
 import uniffi.orbit.normalizeRelayAddress
+import uniffi.orbit.relayFromLink
+import uniffi.orbit.relayLink
 import uniffi.orbit.Member
 import uniffi.orbit.SharingState
 
@@ -81,21 +83,40 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         Configuration.getInstance().userAgentValue = "orbit" // osmdroid never fetches by itself here
         val invite = intent?.data?.toString()?.takeIf { it.startsWith("orbit1:") }
+        // Setup link (orbit://relay/<address>): fills in the relay for you.
+        val linkedRelay = intent?.data?.toString()?.let { relayFromLink(it) }
         setContent {
             OrbitTheme {
                 var configured by remember { mutableStateOf(OrbitApp.isConfigured(this)) }
                 if (configured) {
                     LaunchedEffect(Unit) { invite?.let { io { app.client.joinCircle(it, now()) } } }
                     val crash by CrashGuard.incident.collectAsState()
+                    var askRelay by remember { mutableStateOf(linkedRelay?.takeIf { it != OrbitApp.relayAddress(this@MainActivity) }) }
                     Box(Modifier.fillMaxSize()) {
                         OrbitScreen()
                         crash?.let { CrashOverlay(it) }
                     }
+                    askRelay?.let { r ->
+                        AlertDialog(
+                            onDismissRequest = { askRelay = null },
+                            title = { Text("Switch relay?") },
+                            text = { Text("This link sets your relay to\n$r\n\nEveryone in your circles needs to use the same relay. Orbit will restart.") },
+                            confirmButton = { TextButton(onClick = { OrbitApp.changeRelay(this@MainActivity, r) }) { Text("Switch") } },
+                            dismissButton = { TextButton(onClick = { askRelay = null }) { Text("Cancel") } },
+                        )
+                    }
                 } else {
-                    SetupScreen { configured = true; onResume() }
+                    SetupScreen(linkedRelay) { configured = true; onResume() }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // A setup or invite link tapped while Orbit is open: handle it like a fresh launch.
+        val d = intent.data?.toString() ?: return
+        if (d.startsWith("orbit1:") || relayFromLink(d) != null) { setIntent(intent); recreate() }
     }
 
     override fun onResume() {
@@ -124,9 +145,10 @@ class MainActivity : ComponentActivity() {
 
     /** First launch: who you are and which relay your circle uses. */
     @Composable
-    private fun SetupScreen(done: () -> Unit) {
+    private fun SetupScreen(linkedRelay: String?, done: () -> Unit) {
         var name by remember { mutableStateOf("") }
-        var relay by remember { mutableStateOf("http://") }
+        var relay by remember { mutableStateOf(linkedRelay ?: "http://") }
+        var editRelay by remember { mutableStateOf(linkedRelay == null) }
         // The Rust core tidies pasted/typed addresses (doubled http://, capitals, spaces, trailing /).
         val cleanRelay = remember(relay) { normalizeRelayAddress(relay) }
         val valid = name.isNotBlank() && cleanRelay != null
@@ -149,7 +171,21 @@ class MainActivity : ComponentActivity() {
                 )
                 Spacer(Modifier.height(12.dp))
                 RoundedField(name, { name = it }, "Your name")
-                RoundedField(relay, { relay = it }, "Relay address (http://…onion)")
+                if (!editRelay) {
+                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Relay set from your link", fontWeight = FontWeight.SemiBold)
+                                Text(relay.removePrefix("http://").let { if (it.length > 24) it.take(10) + "…" + it.takeLast(12) else it },
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { editRelay = true }) { Text("Change") }
+                        }
+                    }
+                }
+                if (editRelay) RoundedField(relay, { relay = it }, "Relay address (http://…onion)")
                 if (relay.length > "http://".length && cleanRelay == null) {
                     Text(
                         "That doesn't look like a relay address yet. It should end in .onion",

@@ -280,6 +280,13 @@ fun SafetySheet(close: () -> Unit) {
                 enabled = cleanRelay != null && cleanRelay != OrbitApp.relayAddress(ctx),
                 shape = CircleShape, modifier = Modifier.fillMaxWidth().height(52.dp),
             ) { Text("Use this relay") }
+            uniffi.orbit.relayLink(OrbitApp.relayAddress(ctx))?.takeIf { OrbitApp.relayAddress(ctx).endsWith(".onion") }?.let { link ->
+                TextButton(onClick = {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, "Join me on Orbit. Tap to set it up (you'll only need to enter your name):\n$link")
+                    ctx.startActivity(Intent.createChooser(send, "Share setup link"))
+                }) { Text("Share setup link") }
+            }
         }
     }
 }

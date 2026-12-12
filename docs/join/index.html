@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Join on Orbit</title>
+<style>
+  :root { color-scheme: light dark; --accent: #149682; }
+  body { margin: 0; font: 17px/1.45 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; display: grid; place-items: center; min-height: 100vh; background: Canvas; color: CanvasText; }
+  main { max-width: 420px; padding: 32px 24px; }
+  .logo { width: 64px; height: 64px; border-radius: 22px; background: var(--accent); display: grid; place-items: center; color: #fff; font-size: 30px; }
+  h1 { font-size: 30px; margin: 20px 0 8px; }
+  p { opacity: .75; margin: 0 0 16px; }
+  a.button { display: block; text-align: center; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; padding: 16px; border-radius: 999px; margin: 24px 0 12px; }
+  code { display: block; word-break: break-all; font-size: 13px; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, CanvasText 8%, transparent); }
+  small { opacity: .6; display: block; margin-top: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="logo">&#x27A4;</div>
+  <h1>Join on Orbit</h1>
+  <p>Tap the button to open Orbit with your group's relay already filled in. You'll only need to enter your name.</p>
+  <a class="button" id="open" href="#">Open in Orbit</a>
+  <p>Don't have Orbit yet? <a href="https://github.com/13syntaxerror37/orbit/releases/download/test-build/orbit-test.apk">Download the Android test app</a>, install it, then come back and tap the button.</p>
+  <p>Relay address, if you'd rather paste it:</p>
+  <code id="addr"></code>
+  <small>The relay address is after the # in this link, so it never reaches this web page's server. Orbit is end-to-end encrypted and routed through Tor.</small>
+</main>
+<script>
+  // Accept only a relay address: 56-character .onion, optional port.
+  var a = decodeURIComponent(location.hash.slice(1)).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  var ok = /^[a-z2-7]{56}\.onion(:\d{1,5})?$/.test(a);
+  var open = document.getElementById("open");
+  document.getElementById("addr").textContent = ok ? "http://" + a : "This link is missing a valid relay address.";
+  if (ok) {
+    open.href = "orbit://relay/" + a;
+    setTimeout(function () { location.href = open.href; }, 300);
+  } else {
+    open.style.opacity = .4; open.removeAttribute("href");
+  }
+</script>
+</body>
+</html>

@@ -32,6 +32,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="orbit1" />
             </intent-filter>
+            <!-- orbit://relay/<address> setup links (opened from the join web page) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="orbit" android:host="relay" />
+            </intent-filter>
         </activity>
 
         <!-- While sharing, a persistent notification is always shown (with a

@@ -58,6 +58,10 @@ jobs:
           xcrun simctl launch "$DEV" "$BID"
           sleep 15
           xcrun simctl io "$DEV" screenshot ios-1-setup.png
+          # Setup link: relay filled in, only the name asked for.
+          xcrun simctl openurl "$DEV" "orbit://relay/127.0.0.1:8080"
+          sleep 6
+          xcrun simctl io "$DEV" screenshot ios-1b-setup-link.png
           xcrun simctl spawn "$DEV" launchctl list | grep -i "$BID" || { echo "APP CRASHED ON FIRST LAUNCH"; CRASH=1; }
           # 2. Relaunch already configured (launch arguments set UserDefaults) against the local relay.
           xcrun simctl terminate "$DEV" "$BID" || true

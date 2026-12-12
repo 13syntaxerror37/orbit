@@ -401,6 +401,11 @@ struct SafetySheet: View {
                 Button("Use this relay") {
                     if let clean { UserDefaults.standard.set(clean, forKey: "relay"); relaySaved = true }
                 }.buttonStyle(PillButtonStyle()).disabled(clean == nil || clean == AppModel.relay)
+                if AppModel.relay.hasSuffix(".onion"), let link = relayLink(relay: AppModel.relay), let url = URL(string: link) {
+                    ShareLink(item: url, message: Text("Join me on Orbit. Tap to set it up (you'll only need to enter your name):")) {
+                        Text("Share setup link")
+                    }
+                }
                 if relaySaved {
                     Text("Saved. Close Orbit from the app switcher and open it again to connect to the new relay.")
                         .font(.footnote).foregroundStyle(.secondary)
