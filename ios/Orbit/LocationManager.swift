@@ -65,6 +65,10 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
 
     func applyPolicy() {
         guard let model else { return }
+        // iOS may pause updates when it thinks we've stopped, and a paused
+        // manager never resumes on its own. Let it pause only in the background
+        // (to save battery); with the app open, moving must move the dot.
+        manager.pausesLocationUpdatesAutomatically = !foreground
         let p = model.client.locationPolicy(ctx: context(), nowMs: AppModel.nowMs())
         guard p != current else { return }
         current = p
@@ -100,6 +104,13 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
     func locationManager(_ m: CLLocationManager, didExitRegion region: CLRegion) { m.requestLocation() }
     func locationManager(_ m: CLLocationManager, didVisit visit: CLVisit) { m.requestLocation() }
     func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {}
+
+    /// iOS paused updates (it thinks we stopped). Significant-change and visit
+    /// monitoring wake us when we move again; if the app is open, resume now.
+    func locationManagerDidPauseLocationUpdates(_ m: CLLocationManager) {
+        current = nil
+        if foreground { applyPolicy() }
+    }
 
     func locationManager(_ m: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let model else { return }

@@ -100,11 +100,15 @@ jobs:
           sleep 15
           $FRIEND drive 37.7749 -122.4194 4
           $FRIEND crash
-          # Drive the simulator ~1.7 km north at 13 m/s.
-          xcrun simctl location "$DEV" start --speed=13 37.7749,-122.4194 37.7900,-122.4194
-          sleep 40
-          xcrun simctl io "$DEV" screenshot ios-2-friend-trips.png
-          sleep 110
+          # Drive the simulator ~1.7 km north at about 13 m/s, one spoofed GPS
+          # fix every 2 s (stepwise, so it works on every Xcode version).
+          for i in $(seq 1 70); do
+            LAT=$(python3 -c "print(f'{37.7749 + $i * 0.000234:.6f}')")
+            xcrun simctl location "$DEV" set "$LAT,-122.4194"
+            [ "$i" = 20 ] && xcrun simctl io "$DEV" screenshot ios-2-friend-trips.png
+            sleep 2
+          done
+          sleep 60
           xcrun simctl io "$DEV" screenshot ios-3-after-drive.png
           xcrun simctl location "$DEV" clear || true
           DATA=$(xcrun simctl get_app_container "$DEV" "$BID" data)

@@ -444,7 +444,8 @@ class MainActivity : ComponentActivity() {
                 Icon(icon, contentDescription = label)
             }
             Spacer(Modifier.height(6.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // The label is tappable too: people aim for the word as often as the icon.
+            Text(label, Modifier.clickable(enabled = enabled, onClick = onClick), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 
