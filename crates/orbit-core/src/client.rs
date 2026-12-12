@@ -654,21 +654,54 @@ impl OrbitClient {
         self.transport.set_active(active);
     }
 
-    /// Send everything queued and fetch everything new in one round trip.
+    /// Messages waiting to go out (e.g. a crash alert queued with no signal).
+    /// The app syncs as soon as the OS reports connectivity when this is > 0.
+    pub fn pending_outgoing(&self) -> u32 {
+        let st = self.state.lock().unwrap();
+        (st.outbox.len() + usize::from(!st.pending_fixes.is_empty())) as u32
+    }
+
+    /// Send everything queued and fetch everything new. Store-and-send: if
+    /// there's no connection, nothing is lost; alerts and the location trail
+    /// stay queued on the phone (encrypted) and go out on the next sync.
+    /// A long backlog is sent in several round trips that fit relay limits.
     pub fn sync(&self, now_ms: u64) -> Result<Vec<CircleEvent>, OrbitError> {
+        let mut events = self.sync_once(now_ms)?;
+        for _ in 0..8 {
+            if self.state.lock().unwrap().outbox.is_empty() {
+                break;
+            }
+            events.extend(self.sync_once(now_ms)?);
+        }
+        Ok(events)
+    }
+
+    fn sync_once(&self, now_ms: u64) -> Result<Vec<CircleEvent>, OrbitError> {
         // 1. Build the request under the lock.
         let (req, n_out) = {
             let mut st = self.state.lock().unwrap();
             if !st.pending_fixes.is_empty() {
                 let fixes = std::mem::take(&mut st.pending_fixes);
                 let last = fixes.last().copied();
-                broadcast(&mut st, &CircleMessage::Locations { fixes })?;
+                // Chunked so a long offline trail stays under the relay's blob limit.
+                for chunk in fixes.chunks(300) {
+                    broadcast(&mut st, &CircleMessage::Locations { fixes: chunk.to_vec() })?;
+                }
                 st.gate.mark_sent(last, now_ms);
             }
             let mut fetch: Vec<(String, u64)> = st.circles.iter().map(|c| (c.key.mailbox_id(), c.cursor)).collect();
             fetch.push((st.identity.inbox_id(), st.inbox_cursor));
-            let n = st.outbox.len();
-            (SyncRequest { posts: st.outbox.clone(), fetch }, n)
+            // Oldest first, within the relay's per-request limits.
+            let mut n = 0;
+            let mut bytes = 0;
+            for (_, blob) in &st.outbox {
+                if n >= 200 || bytes + blob.len() > 900 * 1024 {
+                    break;
+                }
+                n += 1;
+                bytes += blob.len() + 64;
+            }
+            (SyncRequest { posts: st.outbox[..n].to_vec(), fetch }, n)
         };
         // 2. Network, without holding the lock.
         let resp = self.transport.sync(&req)?;
@@ -899,7 +932,9 @@ fn handle_circle(st: &mut State, ci: usize, me: &str, sender: &str, msg: CircleM
                 m.last_fix = Some(f);
             }
             // Trust the sender's clock only within reason.
-            let detected_ms = if detected_ms <= now_ms + 60_000 && detected_ms + 3_600_000 >= now_ms { detected_ms } else { now_ms };
+            // Alerts may arrive late (sent when signal came back): keep the
+            // original crash time so the timer is right, within a day.
+            let detected_ms = if detected_ms <= now_ms + 60_000 && detected_ms + 86_400_000 >= now_ms { detected_ms } else { now_ms };
             let respond_by_ms = respond_by_ms.clamp(detected_ms, detected_ms + 10 * 60_000);
             st.ext.member_crash.insert(format!("{cid}/{sid}"), MemberCrash { phase, detected_ms, since_ms: now_ms, respond_by_ms, test });
             events.push(match phase {

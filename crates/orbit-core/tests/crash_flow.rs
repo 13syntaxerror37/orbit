@@ -114,6 +114,51 @@ fn crash_alert_reaches_circle_and_escalates() {
     assert!(!dana.crash_sensing_wanted(t0 + 600_001));
 }
 
+/// Transport that can be switched off, like a phone with no signal.
+struct Flaky { inner: MemoryTransport, up: std::sync::atomic::AtomicBool }
+impl Transport for Flaky {
+    fn sync(&self, req: &orbit_core::wire::SyncRequest) -> Result<orbit_core::wire::SyncResponse, OrbitError> {
+        if self.up.load(std::sync::atomic::Ordering::SeqCst) { self.inner.sync(req) } else { Err(OrbitError::Network("no signal".into())) }
+    }
+}
+
+#[test]
+fn alert_sent_without_signal_arrives_later_with_original_time() {
+    let flaky = Arc::new(Flaky { inner: MemoryTransport::default(), up: true.into() });
+    let relay: Arc<dyn Transport> = flaky.clone();
+    let dir = tmp("offline-hal");
+    let hal = OrbitClient::with_transport(&dir, &[1u8; 32], "Hal", relay.clone(), "memory:").unwrap();
+    let ivy = OrbitClient::with_transport(&tmp("offline-ivy"), &[1u8; 32], "Ivy", relay.clone(), "memory:").unwrap();
+    let t0 = 1_700_000_000_000u64;
+    let circle = ivy.create_circle("Trip".into()).unwrap();
+    hal.join_circle(ivy.create_invite(circle, 3600, t0).unwrap(), t0).unwrap();
+    hal.sync(t0).unwrap();
+    ivy.sync(t0).unwrap();
+
+    // No signal: crash, escalation and a long SOS trail all queue up.
+    flaky.up.store(false, std::sync::atomic::Ordering::SeqCst);
+    let CrashTick::Detected { incident } = hal.start_test_crash(t0 + 1_000).unwrap() else { panic!() };
+    assert!(hal.sync(t0 + 1_000).is_err());
+    for i in 0..1_000u64 {
+        hal.on_location(fix(t0 + 2_000 + i * 5_000, 0.0), ctx(MotionState::Stationary)).unwrap();
+    }
+    assert!(hal.pending_outgoing() > 0);
+    // Survives an app restart while offline.
+    drop(hal);
+    let hal = OrbitClient::with_transport(&dir, &[1u8; 32], "Hal", relay.clone(), "memory:").unwrap();
+    assert!(hal.pending_outgoing() > 0);
+
+    // Signal returns 40 minutes later: everything goes out, timer counts from the crash.
+    flaky.up.store(true, std::sync::atomic::Ordering::SeqCst);
+    let later = t0 + 40 * 60_000;
+    hal.sync(later).unwrap();
+    assert_eq!(hal.pending_outgoing(), 0);
+    let ev = ivy.sync(later + 1_000).unwrap();
+    assert!(ev.iter().any(|e| matches!(e, CircleEvent::CrashDetected { detected_ms, .. } if *detected_ms == incident.detected_ms)), "{:?}", ev.len());
+    let h = ivy.circles()[0].members.iter().find(|m| m.id == hal.my_id()).cloned().unwrap();
+    assert_eq!(h.crash.unwrap().detected_ms, t0 + 1_000);
+}
+
 #[test]
 fn drive_on_after_bump_is_not_a_crash() {
     let relay: Arc<dyn Transport> = Arc::new(MemoryTransport::default());

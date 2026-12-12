@@ -119,6 +119,7 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
             for f in fixes { syncNow = (try? client.onLocation(fix: f, ctx: ctx)) == true || syncNow }
             if syncNow { await model.sync() }
             await MainActor.run {
+                model.crash.refresh()
                 self.applyPolicy()
                 UIApplication.shared.endBackgroundTask(bg)
             }

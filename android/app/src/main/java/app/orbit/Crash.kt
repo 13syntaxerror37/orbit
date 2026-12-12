@@ -109,8 +109,11 @@ object CrashGuard : SensorEventListener {
 
     private fun startTicker() {
         ticker = scope.launch {
+            var n = 0
             while (isActive) {
                 delay(1_000)
+                // While an alert is open, keep retrying anything that didn't go out (no signal).
+                if (++n % 20 == 0 && client.crashIncident() != null) OrbitApp.instance.flushIfPending()
                 handle(runCatching { client.crashTick(now()) }.getOrDefault(CrashTick.Idle))
                 onPolicyMayChange?.invoke()
                 val open = client.crashIncident()

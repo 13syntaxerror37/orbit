@@ -40,12 +40,39 @@ class OrbitApp : Application() {
             setSound(null, null) // the alarm plays separately, on the alarm volume
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
         })
+        watchConnectivity()
         // Background fetch when nothing is moving. 15 min is the OS minimum and
         // WorkManager batches it with other apps' work (cheap on battery).
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             "orbit-sync", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).build(),
         )
+    }
+
+    /**
+     * Store-and-send: alerts queued with no signal go out the moment the OS
+     * reports a working connection (cellular or Wi-Fi). A system callback, so
+     * no polling and no battery cost while offline.
+     */
+    private fun watchConnectivity() {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) { flushIfPending() }
+            override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+                if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) flushIfPending()
+            }
+        })
+    }
+
+    private val flushing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun flushIfPending() {
+        if (!isConfigured(this) || !flushing.compareAndSet(false, true)) return
+        Thread {
+            try {
+                if (client.pendingOutgoing() > 0u) runCatching { events.publish(this, client.sync(System.currentTimeMillis().toULong())) }
+            } finally { flushing.set(false) }
+        }.start()
     }
 
     companion object {

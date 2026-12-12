@@ -6,7 +6,7 @@ struct ContentView: View {
     @State private var selected = 0
     @State private var sheet: Sheet?
     @State private var focus: Member?
-    enum Sheet: String, Identifiable { case circles, places; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case circles, places, safety; var id: String { rawValue } }
 
     private var circle: CircleSummary? { model.circles.indices.contains(selected) ? model.circles[selected] : nil }
     private var paused: Bool { if case .paused = model.sharing { return true } else { return false } }
@@ -34,6 +34,12 @@ struct ContentView: View {
                         .background(Capsule().fill(.regularMaterial)).shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                     }.foregroundStyle(.primary)
                     Spacer()
+                    Button { sheet = .safety } label: {
+                        Image(systemName: "shield.lefthalf.filled").font(.system(size: 15, weight: .semibold))
+                            .frame(width: 40, height: 40).background(Circle().fill(.regularMaterial))
+                            .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                    }
+                    .foregroundStyle(OrbitStyle.accent).accessibilityLabel("Safety")
                     Button {
                         let wasPaused = paused
                         model.run { c in if wasPaused { try c.resumeSharing() } else { try c.pauseSharing(untilMs: nil) } }
@@ -52,12 +58,15 @@ struct ContentView: View {
             .padding(.horizontal, 16).padding(.top, 8)
 
             VStack { Spacer(); bottomCard }.ignoresSafeArea(edges: .bottom)
+
+            if let i = model.crashIncident { CrashOverlay(incident: i).transition(.opacity).zIndex(10) }
         }
         .sheet(item: $sheet) { s in
             Group {
                 switch s {
                 case .circles: CirclesSheet(circle: circle)
                 case .places: if let c = circle { PlacesSheet(circle: c) }
+                case .safety: SafetySheet()
                 }
             }
             .presentationDetents([.medium, .large])
@@ -94,7 +103,7 @@ struct ContentView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: c.members.contains { $0.crash != nil && $0.id != model.myId } ? 420 : 220)
             } else {
                 VStack(spacing: 8) {
                     Text("Start your first circle").font(.headline)
@@ -148,6 +157,7 @@ struct MemberCard: View {
     }
 
     var body: some View {
+        VStack(spacing: 10) {
         HStack(spacing: 12) {
             Text(OrbitStyle.initials(member.displayName)).font(.headline).foregroundStyle(.white)
                 .frame(width: 44, height: 44)
@@ -170,6 +180,8 @@ struct MemberCard: View {
                     model.run { try $0.ringMember(circleId: circle.id, memberId: member.id) }
                 }
             }
+        }
+        if member.id != model.myId { CrashPanel(member: member, circle: circle) }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 22).fill(member.sosActive ? OrbitStyle.sos.opacity(0.10) : OrbitStyle.card))

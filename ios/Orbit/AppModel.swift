@@ -1,5 +1,6 @@
 import BackgroundTasks
 import Foundation
+import Network
 import UserNotifications
 import AudioToolbox
 
@@ -13,9 +14,12 @@ final class AppModel: ObservableObject {
     @Published var sharing: SharingState = .sharing
     @Published var sosActive = false
     @Published var error: String?
+    /// This phone's open crash alert (drives the full-screen "Are you OK?").
+    @Published var crashIncident: CrashIncident?
 
     let client: OrbitClient
     lazy var location = LocationManager(model: self)
+    lazy var crash = CrashSensor(model: self)
 
     private init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("orbit")
@@ -27,7 +31,21 @@ final class AppModel: ObservableObject {
         let name = UserDefaults.standard.string(forKey: "displayName") ?? "Me"
         client = try! OrbitClient.open(dataDir: dir.path, storageKey: KeychainKey.get(), displayName: name, relay: relay)
         refresh()
+        watchConnectivity()
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .criticalAlert]) { _, _ in }
+    }
+
+    private let pathMonitor = NWPathMonitor()
+
+    /// Store-and-send: alerts queued with no signal go out as soon as iOS
+    /// reports a working connection again (event-driven, no polling).
+    private func watchConnectivity() {
+        let c = client
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied, c.pendingOutgoing() > 0 else { return }
+            Task.detached { await self?.sync() }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "orbit.net"))
     }
 
     /// Relay from setup (or a `-relay` launch argument), else the build default.
@@ -79,7 +97,7 @@ final class AppModel: ObservableObject {
         let c = client
         Task.detached { c.setNetworkActive(active: active) }
         location.foreground = active
-        if active { Task.detached { await self.sync() } }
+        if active { crash.refresh(); Task.detached { await self.sync() } }
     }
 
     func scheduleBackgroundSync() {
@@ -107,6 +125,16 @@ final class AppModel: ObservableObject {
         case let .sharingChanged(c, m, s):
             guard case .paused = s else { return }
             title = "\(name(c, m)) paused location sharing"
+        case let .crashDetected(c, m, _, _, _, test):
+            title = (test ? "Test: " : "") + "Possible car crash: \(name(c, m))"
+            body = "Their phone detected a crash and is asking if they're OK. Open Orbit to see where they are and how long they've been unresponsive."
+            critical = true
+        case let .crashNeedsHelp(c, m, _, _, test):
+            title = (test ? "Test: " : "") + "\(name(c, m)) isn't responding after a possible crash"
+            body = "Call them, or call emergency services for them. Open Orbit for their exact location and a ready-made message."
+            critical = true
+        case let .crashOkay(c, m, test):
+            title = "\(name(c, m)) says they're OK"; body = test ? "That was a test crash alert" : "After the crash alert"
         case let .ringRequested(c, m):
             title = "\(name(c, m)) is looking for this phone"; critical = true
             for _ in 0..<5 { AudioServicesPlayAlertSound(SystemSoundID(1005)) }
@@ -115,6 +143,7 @@ final class AppModel: ObservableObject {
         let content = UNMutableNotificationContent()
         content.title = title; content.body = body
         content.sound = critical ? .defaultCritical : .default
+        if critical { content.interruptionLevel = .timeSensitive }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 }
