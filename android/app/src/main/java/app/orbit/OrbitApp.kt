@@ -35,7 +35,11 @@ class OrbitApp : Application() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_SHARING, "Location sharing status", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_ALERTS, "Arrivals, check-ins", NotificationManager.IMPORTANCE_DEFAULT))
-        nm.createNotificationChannel(NotificationChannel(CH_SOS, "SOS and find-my-phone", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_SOS, "SOS, crash alerts and find-my-phone", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_CRASH, "Crash detected on this phone", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(null, null) // the alarm plays separately, on the alarm volume
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+        })
         // Background fetch when nothing is moving. 15 min is the OS minimum and
         // WorkManager batches it with other apps' work (cheap on battery).
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
@@ -49,6 +53,7 @@ class OrbitApp : Application() {
         const val CH_SHARING = "sharing"
         const val CH_ALERTS = "alerts"
         const val CH_SOS = "sos"
+        const val CH_CRASH = "crash"
 
         /** True once the user has entered a name and relay on first launch. */
         fun isConfigured(ctx: Context): Boolean {

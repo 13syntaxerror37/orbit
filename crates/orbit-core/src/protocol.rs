@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::crash::CrashPhase;
 use crate::model::{LocationFix, Millis, Place, SharingState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,6 +21,11 @@ pub enum CircleMessage {
     /// Live-mode request: "I'm looking at the map, send fresh fixes for a bit".
     Watching { target_member: String, until_ms: Millis },
     Leave,
+    // New variants go at the end so older app versions skip them cleanly.
+    /// Optional contact details shared with the circle.
+    Profile { phone: Option<String> },
+    /// Crash alert lifecycle from the sender's phone.
+    Crash { phase: CrashPhase, fix: Option<LocationFix>, detected_ms: Millis, respond_by_ms: Millis, test: bool },
 }
 
 /// Delivered to a member's personal inbox, sealed to their X25519 key.

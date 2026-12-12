@@ -9,7 +9,12 @@
 //! so phones fetch maps through Tor as well. Use a tile provider whose usage
 //! policy allows this (or self-host one); the shared cache keeps load low.
 //!
-//! Usage: orbit-relay [--listen 127.0.0.1:8080] [--ttl-hours 168] [--persist relay.db] [--tiles URL]
+//! It can also turn coordinates into a street address for crash alerts
+//! (`--geocode 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lon}&zoom=18'`).
+//! The geocoder sees a rounded spot from the relay's IP, never who asked.
+//! Lookups are cached and rate-limited to one per second (Nominatim's policy).
+//!
+//! Usage: orbit-relay [--listen 127.0.0.1:8080] [--ttl-hours 168] [--persist relay.db] [--tiles URL] [--geocode URL]
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,7 +25,7 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::Router;
-use orbit_core::wire::{valid_mailbox, SyncRequest, SyncResponse, MAX_BLOB, MAX_REQUEST, SYNC_PATH, TILE_PATH};
+use orbit_core::wire::{valid_mailbox, SyncRequest, SyncResponse, MAX_BLOB, MAX_REQUEST, GEOCODE_PATH, SYNC_PATH, TILE_PATH};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
@@ -84,6 +89,71 @@ impl Store {
 struct App {
     store: Mutex<Store>,
     tiles: Option<TileProxy>,
+    geocode: Option<GeocodeProxy>,
+}
+
+struct GeocodeProxy {
+    upstream: String,
+    http: reqwest::Client,
+    cache: Mutex<HashMap<(i32, i32), String>>,
+    /// Serialises lookups so we never exceed one request per second upstream.
+    last: Mutex<std::time::Instant>,
+}
+
+const GEOCODE_CACHE_MAX: usize = 20_000;
+
+async fn geocode_handler(State(app): State<Arc<App>>, Path((lat, lon)): Path<(f64, f64)>) -> Result<([(axum::http::HeaderName, &'static str); 1], String), StatusCode> {
+    let proxy = app.geocode.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let key = ((lat * 10_000.0).round() as i32, (lon * 10_000.0).round() as i32);
+    let hdr = [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")];
+    if let Some(a) = proxy.cache.lock().await.get(&key) {
+        return Ok((hdr, a.clone()));
+    }
+    {
+        let mut last = proxy.last.lock().await;
+        let wait = Duration::from_millis(1100).saturating_sub(last.elapsed());
+        tokio::time::sleep(wait).await;
+        *last = std::time::Instant::now();
+    }
+    let url = proxy.upstream.replace("{lat}", &format!("{:.4}", key.0 as f64 / 10_000.0)).replace("{lon}", &format!("{:.4}", key.1 as f64 / 10_000.0));
+    let resp = proxy.http.get(url).send().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if !resp.status().is_success() {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    let body = resp.bytes().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let address = address_from_nominatim(&body).ok_or(StatusCode::NOT_FOUND)?;
+    let mut cache = proxy.cache.lock().await;
+    if cache.len() >= GEOCODE_CACHE_MAX {
+        cache.clear();
+    }
+    cache.insert(key, address.clone());
+    Ok((hdr, address))
+}
+
+/// Short, readable address from a Nominatim `jsonv2` reverse response:
+/// "house number street, suburb, city, state postcode, country" when present,
+/// otherwise its display_name.
+fn address_from_nominatim(body: &[u8]) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let a = v.get("address");
+    let get = |k: &str| a.and_then(|a| a.get(k)).and_then(|x| x.as_str()).map(str::to_string);
+    let street = match (get("house_number"), get("road").or_else(|| get("pedestrian")).or_else(|| get("highway"))) {
+        (Some(n), Some(r)) => Some(format!("{n} {r}")),
+        (None, Some(r)) => Some(r),
+        _ => None,
+    };
+    let city = get("city").or_else(|| get("town")).or_else(|| get("village")).or_else(|| get("hamlet"));
+    let region = match (get("state"), get("postcode")) {
+        (Some(s), Some(p)) => Some(format!("{s} {p}")),
+        (s, p) => s.or(p),
+    };
+    let parts: Vec<String> = [street, get("suburb"), city, region, get("country")].into_iter().flatten().collect();
+    let out = if parts.len() >= 2 { parts.join(", ") } else { v.get("display_name")?.as_str()?.to_string() };
+    let out: String = out.chars().filter(|c| !c.is_control()).take(300).collect();
+    (!out.trim().is_empty()).then(|| out.trim().to_string())
 }
 
 struct TileProxy {
@@ -148,7 +218,17 @@ async fn main() {
         http: reqwest::Client::builder().user_agent(concat!("orbit-relay/", env!("CARGO_PKG_VERSION"))).build().expect("http client"),
         cache: Mutex::new(HashMap::new()),
     });
-    let app = Arc::new(App { store: Mutex::new(store), tiles });
+    let geocode = arg("--geocode").map(|upstream| GeocodeProxy {
+        upstream,
+        http: reqwest::Client::builder()
+            .user_agent(concat!("orbit-relay/", env!("CARGO_PKG_VERSION"), " (self-hosted location-sharing relay)"))
+            .timeout(Duration::from_secs(10))
+            .build()
+            .expect("http client"),
+        cache: Mutex::new(HashMap::new()),
+        last: Mutex::new(std::time::Instant::now() - Duration::from_secs(2)),
+    });
+    let app = Arc::new(App { store: Mutex::new(store), tiles, geocode });
 
     // Housekeeping: expire old messages, snapshot to disk.
     {
@@ -172,7 +252,8 @@ async fn main() {
         });
     }
 
-    let router = Router::new().route(SYNC_PATH, post(sync)).route(&format!("{TILE_PATH}/{{z}}/{{x}}/{{y}}"), get(tile)).layer(DefaultBodyLimit::max(MAX_REQUEST)).with_state(app);
+    let router = Router::new().route(SYNC_PATH, post(sync)).route(&format!("{TILE_PATH}/{{z}}/{{x}}/{{y}}"), get(tile))
+        .route(&format!("{GEOCODE_PATH}/{{lat}}/{{lon}}"), get(geocode_handler)).layer(DefaultBodyLimit::max(MAX_REQUEST)).with_state(app);
     let listener = tokio::net::TcpListener::bind(&listen).await.expect("bind");
     eprintln!("orbit-relay listening on {listen} (expose it only as a Tor onion service)");
     axum::serve(listener, router).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await.unwrap();
@@ -181,6 +262,14 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nominatim_address() {
+        let body = br#"{"display_name":"5th St, SoMa, San Francisco, CA, USA","address":{"house_number":"901","road":"Market Street","suburb":"SoMa","city":"San Francisco","state":"California","postcode":"94103","country":"United States"}}"#;
+        assert_eq!(address_from_nominatim(body).unwrap(), "901 Market Street, SoMa, San Francisco, California 94103, United States");
+        assert_eq!(address_from_nominatim(br#"{"display_name":"Somewhere remote"}"#).unwrap(), "Somewhere remote");
+        assert!(address_from_nominatim(br#"{"error":"Unable to geocode"}"#).is_none());
+    }
 
     #[test]
     fn store_roundtrip_and_ttl() {

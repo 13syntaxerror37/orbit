@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -81,7 +82,11 @@ class MainActivity : ComponentActivity() {
                 var configured by remember { mutableStateOf(OrbitApp.isConfigured(this)) }
                 if (configured) {
                     LaunchedEffect(Unit) { invite?.let { io { app.client.joinCircle(it, now()) } } }
-                    OrbitScreen()
+                    val crash by CrashGuard.incident.collectAsState()
+                    Box(Modifier.fillMaxSize()) {
+                        OrbitScreen()
+                        crash?.let { CrashOverlay(it) }
+                    }
                 } else {
                     SetupScreen { configured = true; onResume() }
                 }
@@ -93,6 +98,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         visible = true
         if (!OrbitApp.isConfigured(this)) return
+        CrashGuard.refresh(this)
         io { app.client.setNetworkActive(true); app.events.publish(this, app.client.sync(now())) }
     }
 
@@ -220,6 +226,8 @@ class MainActivity : ComponentActivity() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CirclePill(circle?.name ?: "No circle yet") { sheet = "circles" }
                         Spacer(Modifier.weight(1f))
+                        SmallRound(Icons.Filled.Settings, "Safety") { sheet = "safety" }
+                        Spacer(Modifier.width(8.dp))
                         SharingPill(paused) {
                             io {
                                 if (paused) app.client.resumeSharing() else app.client.pauseSharing(null)
@@ -244,6 +252,7 @@ class MainActivity : ComponentActivity() {
         when (sheet) {
             "circles" -> CirclesSheet(circle) { sheet = null }
             "places" -> circle?.let { PlacesSheet(it) { sheet = null } }
+            "safety" -> SafetySheet { sheet = null }
         }
     }
 
@@ -299,7 +308,8 @@ class MainActivity : ComponentActivity() {
             color = if (m.sosActive) OrbitColors.Sos.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).clickable(onClick = onClick),
         ) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Avatar(m, paused)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -313,6 +323,8 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.width(6.dp))
                     SmallRound(Icons.Filled.Notifications, "Ring") { io { app.client.ringMember(c.id, m.id); syncNow() } }
                 }
+            }
+            if (!me) CrashPanel(c, m)
             }
         }
     }

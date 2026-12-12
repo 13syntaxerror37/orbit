@@ -1,7 +1,9 @@
 package app.orbit
 
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
@@ -27,6 +29,32 @@ class EventHub {
     private fun name(circleId: String, memberId: String): String =
         circles.value.firstOrNull { it.id == circleId }?.members?.firstOrNull { it.id == memberId }?.displayName ?: "Someone"
 
+    private fun member(circleId: String, memberId: String) =
+        circles.value.firstOrNull { it.id == circleId }?.members?.firstOrNull { it.id == memberId }
+
+    private fun openApp(ctx: Context) = PendingIntent.getActivity(
+        ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /** A friend's crash alert: high priority, opens the app (live "unresponsive" timer), Call / Text right from the notification. */
+    private fun notifyCrash(ctx: Context, circleId: String, memberId: String, title: String, text: String) {
+        val m = member(circleId, memberId)
+        val b = NotificationCompat.Builder(ctx, OrbitApp.CH_SOS)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle(title).setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setContentIntent(openApp(ctx)).setAutoCancel(true)
+        m?.phone?.let { phone ->
+            val call = PendingIntent.getActivity(ctx, memberId.hashCode(), Emergency.dialIntent(phone), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            b.addAction(0, "Call ${m.displayName}", call)
+        }
+        b.addAction(0, "See location & help", openApp(ctx))
+        ctx.getSystemService(NotificationManager::class.java).notify("crash/$circleId/$memberId".hashCode(), b.build())
+    }
+
     private fun notify(ctx: Context, e: CircleEvent) {
         val (channel, title, text) = when (e) {
             is CircleEvent.Arrived -> Triple(OrbitApp.CH_ALERTS, "${name(e.circleId, e.memberId)} arrived", e.placeName)
@@ -37,12 +65,25 @@ class EventHub {
             is CircleEvent.MemberJoined -> Triple(OrbitApp.CH_ALERTS, "${e.displayName} joined your circle", "They can now see your location")
             is CircleEvent.LiveModeRequested -> Triple(OrbitApp.CH_SHARING, "${name(e.circleId, e.fromMemberId)} is viewing your live location", "For the next few minutes")
             is CircleEvent.SharingChanged -> if (e.sharing is SharingState.Paused) Triple(OrbitApp.CH_ALERTS, "${name(e.circleId, e.memberId)} paused location sharing", "") else return
+            is CircleEvent.CrashDetected -> {
+                val who = name(e.circleId, e.memberId)
+                notifyCrash(ctx, e.circleId, e.memberId, (if (e.test) "Test: " else "") + "Possible car crash: $who",
+                    "Their phone detected a crash and is asking if they're OK. Open Orbit to see where they are and how long they've been unresponsive.")
+                return
+            }
+            is CircleEvent.CrashNeedsHelp -> {
+                val who = name(e.circleId, e.memberId)
+                notifyCrash(ctx, e.circleId, e.memberId, (if (e.test) "Test: " else "") + "$who isn't responding after a possible crash",
+                    "Call them, or call emergency services for them. Open Orbit for their exact location and a ready-made message.")
+                return
+            }
+            is CircleEvent.CrashOkay -> Triple(OrbitApp.CH_SOS, "${name(e.circleId, e.memberId)} says they're OK", if (e.test) "That was a test crash alert" else "After the crash alert")
             is CircleEvent.RingRequested -> { ring(ctx); Triple(OrbitApp.CH_SOS, "${name(e.circleId, e.fromMemberId)} is looking for this phone", "") }
             else -> return
         }
         val n = NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle(title).setContentText(text).setAutoCancel(true).build()
+            .setContentTitle(title).setContentText(text).setContentIntent(openApp(ctx)).setAutoCancel(true).build()
         ctx.getSystemService(NotificationManager::class.java).notify(e.hashCode(), n)
     }
 

@@ -47,13 +47,18 @@ class LocationService : Service() {
     override fun onCreate() {
         super.onCreate()
         lm = getSystemService(LocationManager::class.java)
+        val main = android.os.Handler(mainLooper)
+        CrashGuard.onPolicyMayChange = { main.post { applyPolicy() } }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_PAUSE -> scope.launch { OrbitApp.instance.client.pauseForMinutes(60); syncNow() }
             ACTION_RESUME -> scope.launch { OrbitApp.instance.client.resumeSharing(); syncNow() }
+            ACTION_CRASH_OK -> CrashGuard.imOk(this)
+            ACTION_CRASH_HELP -> CrashGuard.needHelp(this)
         }
+        CrashGuard.refresh(this)
         ServiceCompat.startForeground(this, 1, statusNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         applyPolicy()
         return START_STICKY
@@ -61,6 +66,7 @@ class LocationService : Service() {
 
     override fun onDestroy() {
         LocationManagerCompat.removeUpdates(lm, listener)
+        CrashGuard.onPolicyMayChange = null
         scope.cancel()
         super.onDestroy()
     }
@@ -98,6 +104,7 @@ class LocationService : Service() {
             val app = OrbitApp.instance
             val syncNow = app.client.onLocation(fix, ctx)
             if (syncNow) runCatching { app.events.publish(this@LocationService, app.client.sync(System.currentTimeMillis().toULong())) }
+            CrashGuard.refresh(this@LocationService)
             applyPolicy()
             updateNotification()
         }
@@ -159,6 +166,8 @@ class LocationService : Service() {
     companion object {
         const val ACTION_PAUSE = "app.orbit.PAUSE"
         const val ACTION_RESUME = "app.orbit.RESUME"
+        const val ACTION_CRASH_OK = "app.orbit.CRASH_OK"
+        const val ACTION_CRASH_HELP = "app.orbit.CRASH_HELP"
     }
 }
 

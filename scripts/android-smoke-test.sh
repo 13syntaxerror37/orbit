@@ -73,6 +73,46 @@ adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml smoke/3-cir
 grep -q "Smoke Test (you)" smoke/3-circle.xml || fail "circle not created"
 adb shell pidof app.orbit || fail "app died after creating circle"
 
+# 4. Crash alert: share a phone number, run a test alert, escalate, answer.
+tapdesc() { # tap the centre of the first node whose content-desc matches $1
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null
+  b=$(python3 - "$1" <<'PY'
+import re,sys
+x=open('smoke/ui.xml').read()
+m=re.search(r'content-desc="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(sys.argv[1]), x)
+print(f"{(int(m[1])+int(m[3]))//2} {(int(m[2])+int(m[4]))//2}" if m else "")
+PY
+)
+  [ -n "$b" ] || fail "no '$1' button on screen"
+  adb shell input tap $b
+  sleep 2
+}
+seen() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null; grep -q "$1" smoke/ui.xml; }
+tapdesc "Safety"
+adb exec-out screencap -p > smoke/4a-safety.png
+seen "Crash detection" || fail "safety sheet not shown"
+tap "Phone number"
+adb shell input text "+14155550100"
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+tap "Save phone number"
+sleep 2
+tap "Test crash alert"
+sleep 3
+adb exec-out screencap -p > smoke/4b-are-you-ok.png
+seen "Are you OK?" || fail "crash alert screen not shown"
+seen "TEST" || fail "test alert not labelled"
+tap "I need help"
+sleep 3
+adb exec-out screencap -p > smoke/4c-escalated.png
+seen "Your circle was asked to help" || fail "escalation screen not shown"
+tap "I'm OK now"
+sleep 3
+adb exec-out screencap -p > smoke/4d-ok.png
+seen "Are you OK?" && fail "crash alert did not close"
+seen "Your circle was asked" && fail "crash alert did not close"
+adb shell pidof app.orbit || fail "app died during crash alert"
+
 adb logcat -d > smoke/logcat.txt
 # Print any crash of our app straight into the CI log.
 if grep -A40 "FATAL EXCEPTION" smoke/logcat.txt | grep -q "Process: app.orbit"; then

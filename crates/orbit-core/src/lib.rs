@@ -3,6 +3,7 @@
 //! through UniFFI-generated Kotlin/Swift bindings.
 
 pub mod client;
+pub mod crash;
 pub mod crypto;
 pub mod error;
 pub mod geo;
@@ -13,6 +14,7 @@ pub mod transport;
 pub mod wire;
 
 pub use client::OrbitClient;
+pub use crash::{AccelSample, CrashIncident, CrashPhase, CrashTick, MemberCrash};
 pub use error::OrbitError;
 pub use model::*;
 pub use scheduler::{policy_for, Accuracy, DeviceContext, LocationPolicy};
@@ -100,4 +102,10 @@ mod relay_address_tests {
         assert_eq!(n(format!("http://{ID}.onion:99999")), None);
         assert_eq!(n(format!("http://{ID}.onion/v1/sync")), None);
     }
+}
+
+/// The local emergency number for a country (ISO 3166 code such as "US").
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn emergency_number(country_iso: String) -> String {
+    crash::emergency_number_for(&country_iso).to_string()
 }

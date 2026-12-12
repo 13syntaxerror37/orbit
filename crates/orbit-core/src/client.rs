@@ -14,6 +14,7 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
+use crate::crash::{AccelSample, CrashDetector, CrashIncident, CrashPhase, CrashTick, MemberCrash, RESPONSE_WINDOW_MS};
 use crate::crypto::{hex, seal_to, CircleKey, Identity};
 use crate::error::OrbitError;
 use crate::geo::{simplify, GeofenceTracker, PlaceTransition};
@@ -59,6 +60,20 @@ struct CircleState {
     watchers: BTreeMap<String, Millis>,
 }
 
+/// State added after the first release. It is stored after `State` in the
+/// same encrypted file, so phones with an older state file load it as empty.
+#[derive(Serialize, Deserialize, Default)]
+struct Ext {
+    /// Crash detection is on unless turned off.
+    crash_detection_off: bool,
+    my_phone: Option<String>,
+    /// member id -> phone number they shared.
+    phones: BTreeMap<String, String>,
+    my_crash: Option<CrashIncident>,
+    /// "circle_id/member_id" -> their latest crash alert.
+    member_crash: BTreeMap<String, MemberCrash>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct State {
     identity: Identity,
@@ -77,6 +92,8 @@ struct State {
     gate: UploadGate,
     low_battery_sent: bool,
     last_ctx_watched: bool,
+    #[serde(skip)]
+    ext: Ext,
 }
 
 #[cfg_attr(feature = "ffi", derive(uniffi::Object))]
@@ -85,6 +102,7 @@ pub struct OrbitClient {
     transport: Arc<dyn Transport>,
     dir: PathBuf,
     storage_key: [u8; 32],
+    crash: Mutex<CrashDetector>,
 }
 
 /// Constructors usable only from Rust (tests, CLI, the relay demo).
@@ -112,9 +130,10 @@ impl OrbitClient {
                 gate: UploadGate::default(),
                 low_battery_sent: false,
                 last_ctx_watched: false,
+                ext: Ext::default(),
             }
         };
-        let c = Arc::new(Self { state: Mutex::new(state), transport, dir, storage_key });
+        let c = Arc::new(Self { state: Mutex::new(state), transport, dir, storage_key, crash: Mutex::new(CrashDetector::default()) });
         c.save()?;
         Ok(c)
     }
@@ -210,6 +229,9 @@ impl OrbitClient {
             queue(st, &inv.circle_id, &hello)?;
             let sharing = CircleMessage::Sharing { state: st.sharing.clone() };
             queue(st, &inv.circle_id, &sharing)?;
+            if let Some(p) = st.ext.my_phone.clone() {
+                queue(st, &inv.circle_id, &CircleMessage::Profile { phone: Some(p) })?;
+            }
             Ok(inv.circle_id)
         })
     }
@@ -240,7 +262,7 @@ impl OrbitClient {
 
     pub fn circles(&self) -> Vec<CircleSummary> {
         let st = self.state.lock().unwrap();
-        st.circles.iter().map(summary).collect()
+        st.circles.iter().map(|c| summary(c, &st.ext)).collect()
     }
 
     pub fn add_place(&self, circle_id: String, name: String, lat: f64, lon: f64, radius_m: f32) -> Result<String, OrbitError> {
@@ -274,7 +296,7 @@ impl OrbitClient {
     pub fn location_policy(&self, ctx: DeviceContext, now_ms: u64) -> LocationPolicy {
         let mut st = self.state.lock().unwrap();
         let mut ctx = ctx;
-        ctx.sos_active |= st.sos.is_some();
+        ctx.sos_active |= st.sos.is_some() || st.ext.my_crash.is_some() || self.crash.lock().unwrap().checking();
         ctx.being_watched |= st.circles.iter().any(|c| c.watchers.values().any(|u| *u > now_ms));
         st.last_ctx_watched = ctx.being_watched;
         if matches!(st.sharing, SharingState::Paused { .. }) && !ctx.sos_active {
@@ -288,6 +310,7 @@ impl OrbitClient {
     /// Feed every OS location fix here. Returns true when the app should call
     /// `sync` now (urgent event or batch window elapsed).
     pub fn on_location(&self, fix: LocationFix, ctx: DeviceContext) -> Result<bool, OrbitError> {
+        self.crash.lock().unwrap().on_fix(&fix);
         let policy = self.location_policy(ctx, fix.timestamp_ms);
         self.mutate(|st| {
             let now = fix.timestamp_ms;
@@ -302,11 +325,12 @@ impl OrbitClient {
             st.my_history.push(fix);
             prune_history(&mut st.my_history, st.history_retention_days, now);
 
-            let sharing = matches!(st.sharing, SharingState::Sharing) || st.sos.is_some();
+            // A crash alert shares location even while paused, like SOS.
+            let sharing = matches!(st.sharing, SharingState::Sharing) || st.sos.is_some() || st.ext.my_crash.is_some();
             if !sharing {
                 return Ok(false);
             }
-            let mut urgent = st.sos.is_some();
+            let mut urgent = st.sos.is_some() || st.ext.my_crash.is_some();
 
             // Geofences are evaluated on-device; only the transition is sent.
             for i in 0..st.circles.len() {
@@ -390,6 +414,195 @@ impl OrbitClient {
     /// Their app shows that someone requested live mode.
     pub fn request_live(&self, circle_id: String, member_id: String, now_ms: u64) -> Result<(), OrbitError> {
         self.mutate(|st| queue(st, &circle_id, &CircleMessage::Watching { target_member: member_id, until_ms: now_ms + 5 * 60_000 }))
+    }
+
+    // ------------------------------------------------------------ crash alerts
+
+    pub fn crash_detection_enabled(&self) -> bool {
+        !self.state.lock().unwrap().ext.crash_detection_off
+    }
+
+    pub fn set_crash_detection(&self, enabled: bool) -> Result<(), OrbitError> {
+        self.mutate(|st| {
+            st.ext.crash_detection_off = !enabled;
+            Ok(())
+        })
+    }
+
+    /// Should the app run the accelerometer now? Only shortly after the phone
+    /// moved at driving speed, so it costs nothing the rest of the time.
+    pub fn crash_sensing_wanted(&self, now_ms: u64) -> bool {
+        self.crash_detection_enabled() && self.crash.lock().unwrap().sensing_wanted(now_ms)
+    }
+
+    /// Feed batched accelerometer readings while sensing is wanted.
+    pub fn on_acceleration(&self, samples: Vec<AccelSample>, now_ms: u64) -> Result<CrashTick, OrbitError> {
+        if !self.crash_detection_enabled() {
+            return Ok(CrashTick::Idle);
+        }
+        let det = self.crash.lock().unwrap().on_samples(&samples, now_ms);
+        match det {
+            Some(d) => self.begin_crash(d.peak_g, now_ms, false),
+            None => self.crash_tick(now_ms),
+        }
+    }
+
+    /// Call about once a second while `crash_incident()` or an impact check is
+    /// pending. Escalates when the response window runs out.
+    pub fn crash_tick(&self, now_ms: u64) -> Result<CrashTick, OrbitError> {
+        if let Some(d) = self.crash.lock().unwrap().check(now_ms) {
+            if self.crash_detection_enabled() {
+                return self.begin_crash(d.peak_g, now_ms, false);
+            }
+        }
+        let due = {
+            let st = self.state.lock().unwrap();
+            st.ext.my_crash.filter(|i| !i.escalated && now_ms >= i.respond_by_ms)
+        };
+        match due {
+            Some(_) => self.crash_need_help(),
+            None => Ok(CrashTick::Idle),
+        }
+    }
+
+    /// The crash alert on this phone, if one is open.
+    pub fn crash_incident(&self) -> Option<CrashIncident> {
+        self.state.lock().unwrap().ext.my_crash
+    }
+
+    /// Runs the whole crash-alert flow on purpose, clearly marked as a test
+    /// for the circle, so people can try it without being in a crash.
+    pub fn start_test_crash(&self, now_ms: u64) -> Result<CrashTick, OrbitError> {
+        self.begin_crash(0.0, now_ms, true)
+    }
+
+    /// "I'm OK": tells the circle and closes the alert.
+    pub fn crash_im_ok(&self) -> Result<(), OrbitError> {
+        self.mutate(|st| {
+            let Some(i) = st.ext.my_crash.take() else { return Ok(()) };
+            if i.escalated && st.sos.as_deref() == Some(CRASH_SOS_NOTE) {
+                st.sos = None;
+                broadcast(st, &CircleMessage::Sos { active: false, fix: None, note: String::new() })?;
+            }
+            broadcast(st, &CircleMessage::Crash { phase: CrashPhase::Okay, fix: None, detected_ms: i.detected_ms, respond_by_ms: i.respond_by_ms, test: i.test })
+        })
+    }
+
+    /// "Get help" pressed, or no answer in time: tell the circle they need help
+    /// and switch to SOS live location. The app then opens the emergency dialer.
+    pub fn crash_need_help(&self) -> Result<CrashTick, OrbitError> {
+        self.mutate(|st| {
+            let Some(mut i) = st.ext.my_crash else { return Ok(CrashTick::Idle) };
+            if i.escalated {
+                return Ok(CrashTick::Idle);
+            }
+            i.escalated = true;
+            st.ext.my_crash = Some(i);
+            let fix = st.my_history.last().copied();
+            broadcast(st, &CircleMessage::Crash { phase: CrashPhase::NeedsHelp, fix, detected_ms: i.detected_ms, respond_by_ms: i.respond_by_ms, test: i.test })?;
+            if !i.test && st.sos.is_none() {
+                st.sos = Some(CRASH_SOS_NOTE.to_string());
+                broadcast(st, &CircleMessage::Sos { active: true, fix, note: CRASH_SOS_NOTE.to_string() })?;
+            }
+            Ok(CrashTick::Escalated { incident: i })
+        })
+    }
+
+    fn begin_crash(&self, peak_g: f32, now_ms: u64, test: bool) -> Result<CrashTick, OrbitError> {
+        self.mutate(|st| {
+            if st.ext.my_crash.is_some() {
+                return Ok(CrashTick::Idle);
+            }
+            let i = CrashIncident { detected_ms: now_ms, respond_by_ms: now_ms + RESPONSE_WINDOW_MS, peak_g, test, escalated: false };
+            st.ext.my_crash = Some(i);
+            let fix = st.my_history.last().copied();
+            broadcast(st, &CircleMessage::Crash { phase: CrashPhase::Checking, fix, detected_ms: i.detected_ms, respond_by_ms: i.respond_by_ms, test })?;
+            Ok(CrashTick::Detected { incident: i })
+        })
+    }
+
+    /// Share a phone number with your circles so they can call or text you
+    /// (for example after a crash alert). Empty or None removes it.
+    pub fn set_my_phone(&self, phone: Option<String>) -> Result<(), OrbitError> {
+        let phone = match phone.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
+            None => None,
+            Some(p) => Some(clean_phone(&p).ok_or_else(|| OrbitError::Invalid("That doesn't look like a phone number".into()))?),
+        };
+        self.mutate(|st| {
+            st.ext.my_phone = phone.clone();
+            broadcast(st, &CircleMessage::Profile { phone })
+        })
+    }
+
+    /// Street address for a spot, looked up through the relay over Tor and
+    /// cached on the phone. Coordinates are rounded to about 10 m first.
+    pub fn reverse_geocode(&self, lat: f64, lon: f64) -> Result<String, OrbitError> {
+        if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+            return Err(OrbitError::Invalid("coordinates out of range".into()));
+        }
+        let (la, lo) = (format!("{lat:.4}"), format!("{lon:.4}"));
+        let path = self.dir.join("geocode").join(format!("{la}_{lo}.txt"));
+        if let Ok(s) = std::fs::read_to_string(&path) {
+            return Ok(s);
+        }
+        let bytes = self.transport.get(&format!("{}/{la}/{lo}", crate::wire::GEOCODE_PATH))?;
+        let text = String::from_utf8_lossy(&bytes).chars().filter(|c| !c.is_control()).take(300).collect::<String>().trim().to_string();
+        if text.is_empty() {
+            return Err(OrbitError::NotFound("address".into()));
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+            let _ = std::fs::write(&path, &text);
+        }
+        Ok(text)
+    }
+
+    /// Ready-to-send text for emergency services (or anyone) about a member
+    /// in a crash alert: what happened, how long they've been unresponsive,
+    /// exact coordinates with a map link, and the street address if known.
+    pub fn emergency_message(&self, circle_id: String, member_id: String, now_ms: u64, address: Option<String>) -> Result<String, OrbitError> {
+        let st = self.state.lock().unwrap();
+        let c = find(&st.circles, &circle_id)?;
+        let m = c.members.get(&member_id).ok_or_else(|| OrbitError::NotFound("member".into()))?;
+        let crash = st.ext.member_crash.get(&format!("{circle_id}/{member_id}")).copied();
+        let mut out = String::new();
+        match crash {
+            Some(k) if k.phase != CrashPhase::Okay => {
+                out.push_str(&format!("EMERGENCY: possible car crash. {} may be hurt", m.display_name));
+                if !k.test {
+                    let secs = now_ms.saturating_sub(k.detected_ms) / 1000;
+                    out.push_str(&format!(" and has not responded for {} min {} s", secs / 60, secs % 60));
+                }
+                out.push('.');
+                if k.test {
+                    out.push_str(" (THIS IS A TEST)");
+                }
+            }
+            _ => out.push_str(&format!("EMERGENCY: {} needs help.", m.display_name)),
+        }
+        match m.last_fix {
+            Some(f) => {
+                let age = now_ms.saturating_sub(f.timestamp_ms) / 1000;
+                let when = if age < 90 { format!("{age} s ago") } else { format!("{} min ago", age / 60) };
+                out.push_str(&format!(
+                    "\nLocation: {:.5}, {:.5} (within {} m, {when})\nMap: https://www.openstreetmap.org/?mlat={:.5}&mlon={:.5}#map=18/{:.5}/{:.5}",
+                    f.lat, f.lon, f.accuracy_m.round() as i64, f.lat, f.lon, f.lat, f.lon
+                ));
+            }
+            None => out.push_str("\nLocation: not available yet."),
+        }
+        if let Some(a) = address.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()) {
+            out.push_str(&format!("\nNear: {a}"));
+        }
+        if let Some(p) = st.ext.phones.get(&member_id) {
+            out.push_str(&format!("\nTheir phone: {p}"));
+        }
+        out.push_str("\nSent from Orbit by a friend of theirs.");
+        Ok(out)
+    }
+
+    pub fn my_phone(&self) -> Option<String> {
+        self.state.lock().unwrap().ext.my_phone.clone()
     }
 
     pub fn my_history(&self, since_ms: u64, simplify_m: f64) -> Vec<LocationFix> {
@@ -590,8 +803,12 @@ fn handle_circle(st: &mut State, ci: usize, me: &str, sender: &str, msg: CircleM
             let places = CircleMessage::Places { places: c.places.clone(), version: c.places_version };
             let sharing = CircleMessage::Sharing { state: st.sharing.clone() };
             let last = st.my_history.last().copied();
+            let profile = st.ext.my_phone.clone().map(|p| CircleMessage::Profile { phone: Some(p) });
             if is_new {
                 let _ = queue(st, &cid, &hello);
+                if let Some(p) = &profile {
+                    let _ = queue(st, &cid, p);
+                }
                 let _ = queue(st, &cid, &places);
                 let _ = queue(st, &cid, &sharing);
                 if let (Some(f), SharingState::Sharing) = (last, &st.sharing) {
@@ -670,6 +887,27 @@ fn handle_circle(st: &mut State, ci: usize, me: &str, sender: &str, msg: CircleM
                 events.push(CircleEvent::LiveModeRequested { circle_id: cid, from_member_id: sid, until_ms: until });
             }
         }
+        CircleMessage::Profile { phone } => {
+            match phone.as_deref().and_then(clean_phone) {
+                Some(p) => st.ext.phones.insert(sid, p),
+                None => st.ext.phones.remove(&sid),
+            };
+        }
+        CircleMessage::Crash { phase, fix, detected_ms, respond_by_ms, test } => {
+            let m = c.members.get_mut(&sid).unwrap();
+            if let Some(f) = fix {
+                m.last_fix = Some(f);
+            }
+            // Trust the sender's clock only within reason.
+            let detected_ms = if detected_ms <= now_ms + 60_000 && detected_ms + 3_600_000 >= now_ms { detected_ms } else { now_ms };
+            let respond_by_ms = respond_by_ms.clamp(detected_ms, detected_ms + 10 * 60_000);
+            st.ext.member_crash.insert(format!("{cid}/{sid}"), MemberCrash { phase, detected_ms, since_ms: now_ms, respond_by_ms, test });
+            events.push(match phase {
+                CrashPhase::Checking => CircleEvent::CrashDetected { circle_id: cid, member_id: sid, fix, detected_ms, respond_by_ms, test },
+                CrashPhase::Okay => CircleEvent::CrashOkay { circle_id: cid, member_id: sid, test },
+                CrashPhase::NeedsHelp => CircleEvent::CrashNeedsHelp { circle_id: cid, member_id: sid, fix, detected_ms, test },
+            });
+        }
         CircleMessage::Leave => {
             c.members.remove(&sid);
             events.push(CircleEvent::MemberLeft { circle_id: cid.clone(), member_id: sid });
@@ -683,7 +921,7 @@ fn handle_circle(st: &mut State, ci: usize, me: &str, sender: &str, msg: CircleM
     }
 }
 
-fn summary(c: &CircleState) -> CircleSummary {
+fn summary(c: &CircleState, ext: &Ext) -> CircleSummary {
     CircleSummary {
         id: c.id.clone(),
         name: c.name.clone(),
@@ -701,9 +939,27 @@ fn summary(c: &CircleState) -> CircleSummary {
                 sos_active: m.sos_active,
                 last_seen_ms: m.last_seen_ms,
                 battery_pct: m.battery_pct,
+                phone: ext.phones.get(id).cloned(),
+                // Old alerts fade after a day.
+                crash: ext.member_crash.get(&format!("{}/{}", c.id, id)).copied().filter(|k| m.last_seen_ms.map_or(true, |s| s <= k.since_ms + 86_400_000)),
             })
             .collect(),
     }
+}
+
+const CRASH_SOS_NOTE: &str = "Possible car crash: no response";
+
+/// Keep digits and a leading +; accept common separators. 5–17 digits.
+fn clean_phone(p: &str) -> Option<String> {
+    let p = p.trim();
+    if !p.chars().all(|c| c.is_ascii_digit() || " +-().".contains(c)) {
+        return None;
+    }
+    let digits: String = p.chars().filter(|c| c.is_ascii_digit()).collect();
+    if !(5..=17).contains(&digits.len()) {
+        return None;
+    }
+    Some(if p.starts_with('+') { format!("+{digits}") } else { digits })
 }
 
 fn truncate(s: String, n: usize) -> String {
@@ -718,7 +974,8 @@ fn prune_history(h: &mut Vec<LocationFix>, days: u32, now: Millis) {
 }
 
 fn save(path: &std::path::Path, key: &[u8; 32], st: &State) -> Result<(), OrbitError> {
-    let pt = postcard::to_allocvec(st).map_err(|e| OrbitError::Storage(e.to_string()))?;
+    let mut pt = postcard::to_allocvec(st).map_err(|e| OrbitError::Storage(e.to_string()))?;
+    pt.extend(postcard::to_allocvec(&st.ext).map_err(|e| OrbitError::Storage(e.to_string()))?);
     let mut nonce = [0u8; 24];
     rand::thread_rng().fill_bytes(&mut nonce);
     let ct = XChaCha20Poly1305::new(key.into()).encrypt(XNonce::from_slice(&nonce), pt.as_slice()).map_err(|_| OrbitError::Storage("encrypt".into()))?;
@@ -738,5 +995,8 @@ fn load(path: &std::path::Path, key: &[u8; 32]) -> Result<State, OrbitError> {
     let pt = XChaCha20Poly1305::new(key.into())
         .decrypt(XNonce::from_slice(&raw[..24]), &raw[24..])
         .map_err(|_| OrbitError::Storage("wrong storage key or corrupted state".into()))?;
-    postcard::from_bytes(&pt).map_err(|e| OrbitError::Storage(e.to_string()))
+    let (mut st, rest): (State, &[u8]) = postcard::take_from_bytes(&pt).map_err(|e| OrbitError::Storage(e.to_string()))?;
+    // Files from before `Ext` existed simply end here.
+    st.ext = if rest.is_empty() { Ext::default() } else { postcard::from_bytes(rest).unwrap_or_default() };
+    Ok(st)
 }

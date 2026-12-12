@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::crash::MemberCrash;
+
 /// Milliseconds since the Unix epoch. The app supplies time so the core stays
 /// deterministic and testable.
 pub type Millis = u64;
@@ -66,6 +68,10 @@ pub struct Member {
     pub sos_active: bool,
     pub last_seen_ms: Option<Millis>,
     pub battery_pct: Option<u8>,
+    /// Phone number they chose to share with their circles (for Call / Text).
+    pub phone: Option<String>,
+    /// Their latest crash alert, if any.
+    pub crash: Option<MemberCrash>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -98,4 +104,10 @@ pub enum CircleEvent {
     RingRequested { circle_id: String, from_member_id: String },
     /// A member asked for live updates from this device for a while.
     LiveModeRequested { circle_id: String, from_member_id: String, until_ms: Millis },
+    /// A member's phone detected a likely car crash and is asking them if they're OK.
+    CrashDetected { circle_id: String, member_id: String, fix: Option<LocationFix>, detected_ms: Millis, respond_by_ms: Millis, test: bool },
+    /// They answered that they're OK.
+    CrashOkay { circle_id: String, member_id: String, test: bool },
+    /// They didn't answer in time or asked for help: call them or emergency services.
+    CrashNeedsHelp { circle_id: String, member_id: String, fix: Option<LocationFix>, detected_ms: Millis, test: bool },
 }

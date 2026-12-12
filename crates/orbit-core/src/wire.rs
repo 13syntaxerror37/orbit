@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 pub const SYNC_PATH: &str = "/v1/sync";
 pub const TILE_PATH: &str = "/v1/tile";
+/// `GET /v1/geocode/{lat}/{lon}` -> UTF-8 street address (relay proxies a
+/// Nominatim-compatible service, so the phone never contacts it directly).
+pub const GEOCODE_PATH: &str = "/v1/geocode";
 pub const MAX_BLOB: usize = 64 * 1024;
 pub const MAX_REQUEST: usize = 1024 * 1024;
 
