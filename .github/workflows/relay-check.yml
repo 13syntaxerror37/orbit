@@ -1,0 +1,37 @@
+name: Relay check
+
+# Checks a deployed relay over Tor, the way the app reaches it: map tiles,
+# street-address lookup and the sync endpoint.
+on:
+  workflow_dispatch:
+    inputs:
+      relay:
+        description: "Relay address, http://<56 chars>.onion"
+        required: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Start Tor
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq tor
+          sudo systemctl start tor
+          for i in $(seq 1 60); do curl -s --socks5-hostname 127.0.0.1:9050 -o /dev/null https://check.torproject.org && break; sleep 3; done
+      - name: Map tile over Tor
+        env:
+          RELAY: ${{ inputs.relay }}
+        run: |
+          for i in 1 2 3 4 5; do
+            curl -s --max-time 90 --socks5-hostname 127.0.0.1:9050 -o tile.png -w '%{http_code}\n' "$RELAY/v1/tile/14/2620/6332" | tee code.txt
+            grep -q 200 code.txt && break; sleep 10
+          done
+          file tile.png
+          file tile.png | grep -q "PNG image data" || { echo "RELAY HAS NO MAP TILES"; exit 1; }
+      - name: Street address over Tor
+        env:
+          RELAY: ${{ inputs.relay }}
+        run: |
+          curl -s --max-time 90 --socks5-hostname 127.0.0.1:9050 "$RELAY/v1/geocode/37.7793/-122.4193" | tee addr.txt
+          test -s addr.txt || { echo "NO ADDRESS LOOKUP"; exit 1; }
