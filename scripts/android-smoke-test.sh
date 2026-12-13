@@ -364,8 +364,12 @@ $FRIEND ok
 # 6. A relay with no tiles (the deployed Oracle relay as it is today) must
 #    show the "Map tiles aren't loading" message, not a silent blank grid.
 if [ -n "${ORBIT_NO_TILES_RELAY:-}" ]; then
-  adb shell "run-as app.orbit rm -rf files/tiles"
   use_relay "$ORBIT_NO_TILES_RELAY"
+  # Clear the tile cache only now: opening the app (above) preloads tiles
+  # around you from the old, working relay, which would hide the problem.
+  adb shell am force-stop app.orbit
+  adb shell "run-as app.orbit rm -rf files/tiles"
+  front
   wait_for 300 seen "Map tiles aren" || { adb exec-out screencap -p > smoke/6-no-hint.png; fail "no hint when the relay has no tiles"; }
   adb exec-out screencap -p > smoke/6-hint.png
 fi
