@@ -104,6 +104,8 @@ pub struct OrbitClient {
     dir: PathBuf,
     storage_key: [u8; 32],
     crash: Mutex<CrashDetector>,
+    /// False while the app is in the background: tile prefetch stops early.
+    foreground: std::sync::atomic::AtomicBool,
 }
 
 /// Constructors usable only from Rust (tests, CLI, the relay demo).
@@ -118,6 +120,10 @@ impl OrbitClient {
                 let _ = std::fs::rename(&tmp, &path);
             }
         }
+    }
+
+    fn is_foreground(&self) -> bool {
+        self.foreground.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn tile_path(&self, z: u8, x: u32, y: u32) -> std::path::PathBuf {
@@ -182,7 +188,7 @@ impl OrbitClient {
                 ext: Ext::default(),
             }
         };
-        let c = Arc::new(Self { state: Mutex::new(state), transport, dir, storage_key, crash: Mutex::new(CrashDetector::default()) });
+        let c = Arc::new(Self { state: Mutex::new(state), transport, dir, storage_key, crash: Mutex::new(CrashDetector::default()), foreground: std::sync::atomic::AtomicBool::new(true) });
         c.save()?;
         Ok(c)
     }
@@ -752,12 +758,18 @@ impl OrbitClient {
                 for chunk in todo.chunks(todo.len().div_ceil(4)) {
                     s.spawn(move || {
                         let paths: Vec<String> = chunk.iter().map(|(z, x, y)| format!("{}/{z}/{x}/{y}", crate::wire::TILE_PATH)).collect();
-                        for ((z, x, y), r) in chunk.iter().zip(self.transport.get_many(&paths)) {
+                        let results = self.transport.get_many(&paths);
+                        // Relay unreachable (every tile failed): give up until the
+                        // next open instead of retrying each tile alone, which
+                        // could keep the radio busy for minutes.
+                        let reachable = results.iter().any(|r| r.is_ok());
+                        for ((z, x, y), r) in chunk.iter().zip(results) {
                             match r {
                                 Ok(bytes) => self.store_tile(*z, *x, *y, &bytes),
-                                Err(_) => {
+                                Err(_) if reachable && self.is_foreground() => {
                                     let _ = self.fetch_map_tile(*z, *x, *y); // retry alone
                                 }
+                                Err(_) => {}
                             }
                         }
                     });
@@ -768,6 +780,7 @@ impl OrbitClient {
     }
 
     pub fn set_network_active(&self, active: bool) {
+        self.foreground.store(active, std::sync::atomic::Ordering::Relaxed);
         self.transport.set_active(active);
     }
 

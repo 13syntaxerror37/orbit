@@ -277,7 +277,22 @@ if seen "Call 911"; then
   tap "Close"
 fi
 adb exec-out screencap -p > smoke/8b-friend-crash.png
-seen "Sam Friend" || fail "friend not listed"
+# The bottom panel is fixed now: on a small screen the member list scrolls
+# inside it, and a row (name + its icons) can be above or below what shows.
+# Scroll the list to the top, then down, until text $1 is on screen.
+reveal() {
+  read -r W H < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')
+  for _ in 1 2 3 4; do
+    seen "$1" && return 0
+    adb shell input swipe $((W / 2)) $((H * 70 / 100)) $((W / 2)) $((H * 97 / 100)) 400; sleep 1
+  done
+  for _ in 1 2 3 4 5 6; do
+    seen "$1" && return 0
+    adb shell input swipe $((W / 2)) $((H * 93 / 100)) $((W / 2)) $((H * 75 / 100)) 400; sleep 1
+  done
+  seen "$1"
+}
+reveal "Sam Friend" || fail "friend not listed"
 tapnear() { # tap the node with content-desc $1 on the same row as text $2
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null
   b=$(python3 - "$1" "$2" <<'PY'
@@ -337,6 +352,7 @@ assert me['trips'], me
 print("friend sees Smoke Test at", me['lat'], "trips", me['trips'])
 PY
 front
+reveal "Smoke Test (you)" || fail "own card not listed"
 tapnear "Trips" "Smoke Test (you)"
 adb exec-out screencap -p > smoke/9b-my-trips.png
 seen "Your trips" || fail "own trips sheet not shown"
