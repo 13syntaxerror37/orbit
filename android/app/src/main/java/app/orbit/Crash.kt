@@ -264,7 +264,22 @@ object Emergency {
         ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Location", text))
     }
 
+    /**
+     * Automated tests never reach the dialer or Messages. The test runner
+     * creates this file over adb; apps can't write there, so nothing but a
+     * person with adb can switch it on. (Even without it, Orbit only ever
+     * opens the dialer or Messages pre-filled: it has no permission to place
+     * a call or send a text itself, so a person always has to press Call/Send.)
+     */
+    private val TEST_SENTINEL = java.io.File("/data/local/tmp/orbit-test-mode")
+    val testMode get() = runCatching { TEST_SENTINEL.exists() }.getOrDefault(false)
+
     private fun start(ctx: Context, i: Intent) {
+        if (testMode) {
+            android.util.Log.w("OrbitEmergency", "test mode: blocked ${i.action} ${i.data}")
+            android.widget.Toast.makeText(ctx, "Test mode: would open ${i.data}", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 

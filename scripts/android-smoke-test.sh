@@ -13,6 +13,9 @@ RELAY=$!
 fail() { echo "SMOKE TEST FAILED: $1"; adb logcat -d > smoke/logcat.txt; kill $RELAY; exit 1; }
 
 adb install -r "$APK" || fail "install"
+# Safety: in test mode the app never opens the dialer or Messages (no 911, ever).
+adb shell 'touch /data/local/tmp/orbit-test-mode && chmod 644 /data/local/tmp/orbit-test-mode'
+adb shell dumpsys package app.orbit | grep -E "android.permission.(CALL_PHONE|SEND_SMS)" && fail "app must never be able to call or text by itself"
 adb logcat -c
 for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS; do adb shell pm grant app.orbit android.permission.$p; done
 
@@ -213,6 +216,15 @@ tap "Road trip"
 $FRIEND drive 37.7749 -122.4194 4 || fail "friend drive"
 $FRIEND crash || fail "friend crash"
 wait_for 90 seen "Unresponsive for" || { adb exec-out screencap -p > smoke/8b-no-alert.png; fail "friend's crash alert not shown"; }
+# 911 guard: in test mode, "Call 911 now" must not leave Orbit or open the dialer.
+if seen "Call 911"; then
+  tap "Call 911"
+  wait_for 30 seen "Call 911 now" || fail "emergency call sheet not shown"
+  tap "Call 911 now"; sleep 2
+  adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | grep -q "app.orbit" || fail "Call 911 left Orbit in test mode"
+  adb logcat -d -s OrbitEmergency | grep -q "test mode: blocked" || fail "Call 911 was not blocked in test mode"
+  tap "Close"
+fi
 adb exec-out screencap -p > smoke/8b-friend-crash.png
 seen "Sam Friend" || fail "friend not listed"
 tapnear() { # tap the node with content-desc $1 on the same row as text $2

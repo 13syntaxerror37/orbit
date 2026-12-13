@@ -145,12 +145,25 @@ enum Emergency {
         emergencyNumber(countryIso: Locale.current.region?.identifier ?? "")
     }
 
+    /// Simulator and automated test runs never open the phone or Messages.
+    /// (On a real phone iOS always shows its own "Call?" confirmation, and the
+    /// text opens Messages pre-filled: a person has to press Call or Send.)
+    static var blocked: Bool {
+        #if targetEnvironment(simulator)
+        return true
+        #else
+        return ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("-ci") }
+        #endif
+    }
+
     static func call(_ number: String) {
+        if blocked { print("Orbit test mode: blocked call to \(number)"); return }
         let digits = number.filter { $0.isNumber || $0 == "+" }
         if let url = URL(string: "tel://\(digits)") { UIApplication.shared.open(url) }
     }
 
     static func text(_ number: String, body: String) {
+        if blocked { print("Orbit test mode: blocked text to \(number)"); return }
         let digits = number.filter { $0.isNumber || $0 == "+" }
         var c = URLComponents(); c.scheme = "sms"; c.path = digits
         c.queryItems = [URLQueryItem(name: "body", value: body)]
