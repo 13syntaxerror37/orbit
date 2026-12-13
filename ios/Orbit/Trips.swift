@@ -128,6 +128,7 @@ enum CIHarness {
             "my_trips_km": ((try? c.trips(circleId: "", memberId: c.myId(), nowMs: now)) ?? []).map { $0.distanceM / 1000 },
             "tiles_cached": TorTileOverlay.loaded,
             "error": model.error ?? "",
+            "location": LocationManager.diag,
         ]
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ci-report.json")
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted]) { try? data.write(to: url) }

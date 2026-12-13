@@ -61,6 +61,7 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.util.BoundingBox
 import uniffi.orbit.Trip
+import uniffi.orbit.CrashPhase
 import uniffi.orbit.CircleSummary
 import uniffi.orbit.normalizeRelayAddress
 import uniffi.orbit.relayFromLink

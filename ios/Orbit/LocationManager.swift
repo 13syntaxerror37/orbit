@@ -14,6 +14,8 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
     private var motion: MotionState = .unknown
     private var current: LocationPolicy?
     var foreground = true { didSet { applyPolicy() } }
+    /// Counters for the simulator test report (no location data leaves the app).
+    nonisolated(unsafe) static var diag: [String: Any] = ["updates": 0, "fed": 0, "errors": [String]()]
 
     init(model: AppModel) {
         self.model = model
@@ -103,7 +105,14 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
     func locationManager(_ m: CLLocationManager, didEnterRegion region: CLRegion) { m.requestLocation() }
     func locationManager(_ m: CLLocationManager, didExitRegion region: CLRegion) { m.requestLocation() }
     func locationManager(_ m: CLLocationManager, didVisit visit: CLVisit) { m.requestLocation() }
-    func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {}
+    func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {
+        Self.note("fail: \(error)")
+    }
+
+    nonisolated static func note(_ e: String) {
+        var errs = diag["errors"] as? [String] ?? []
+        errs.append(e); diag["errors"] = Array(errs.suffix(5))
+    }
 
     /// iOS paused updates (it thinks we stopped). Significant-change and visit
     /// monitoring wake us when we move again; if the app is open, resume now.
@@ -113,6 +122,10 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ m: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        Self.diag["updates"] = (Self.diag["updates"] as? Int ?? 0) + locations.count
+        Self.diag["last_lat"] = locations.last?.coordinate.latitude ?? 0
+        Self.diag["auth"] = m.authorizationStatus.rawValue
+        Self.diag["filter"] = m.distanceFilter
         guard let model else { return }
         let ctx = context()
         let client = model.client
@@ -127,7 +140,12 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
         let bg = UIApplication.shared.beginBackgroundTask(withName: "orbit-sync")
         Task.detached {
             var syncNow = false
-            for f in fixes { syncNow = (try? client.onLocation(fix: f, ctx: ctx)) == true || syncNow }
+            for f in fixes {
+                do {
+                    syncNow = try client.onLocation(fix: f, ctx: ctx) || syncNow
+                    LocationManager.diag["fed"] = (LocationManager.diag["fed"] as? Int ?? 0) + 1
+                } catch { LocationManager.note("onLocation: \(error)") }
+            }
             if syncNow { await model.sync() }
             await MainActor.run {
                 model.crash.refresh()

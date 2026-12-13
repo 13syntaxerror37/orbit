@@ -119,6 +119,7 @@ jobs:
           python3 - <<'PY'
           import json
           r = json.load(open('ios-report.json'))
+          print("location diag:", r.get('location'))
           assert r['tiles_cached'] > 0, "no map tiles drawn"
           road = [c for c in r['circles'] if c['circle'] == 'Road trip']
           assert road, "did not join the friend's circle"
