@@ -257,6 +257,13 @@ class MainActivity : ComponentActivity() {
         val circle = circles.getOrNull(selected)
         val paused = sharing is SharingState.Paused
         val scaffold = rememberBottomSheetScaffoldState()
+        // A friend's crash alert opens the member list all the way: at peek
+        // height their card's red panel (timer, Call/Text) sits below the screen.
+        val myId = remember { app.client.myId() }
+        val alertKey = circle?.members
+            ?.filter { it.id != myId && it.crash != null && it.crash?.phase != CrashPhase.OKAY }
+            ?.joinToString { "${it.id}/${it.crash?.detectedMs}" }
+        LaunchedEffect(alertKey) { if (!alertKey.isNullOrEmpty()) runCatching { scaffold.bottomSheetState.expand() } }
 
         BottomSheetScaffold(
             scaffoldState = scaffold,

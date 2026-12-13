@@ -12,6 +12,41 @@ mkdir -p smoke
 RELAY=$!
 fail() { echo "SMOKE TEST FAILED: $1"; adb logcat -d > smoke/logcat.txt; kill $RELAY; exit 1; }
 
+# typein <text>: type into the focused field and check it arrived. `input text`
+# can lose characters on a busy emulator (a cold keyboard drops all of them,
+# a long string can lose its tail), so type in short pieces, read the field
+# back and type whatever is still missing.
+focused_text() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null
+  python3 - <<'PY'
+import re, html
+x = open('smoke/ui.xml').read()
+for n in re.findall(r'<node [^>]*>', x):
+    if 'focused="true"' in n and 'EditText' in n:
+        print(html.unescape(re.search(r' text="([^"]*)"', n)[1])); break
+PY
+}
+typein() { # typein <whole text the field should end up with> (it may already hold a start of it)
+  local want=$1 got rest i
+  got=$(focused_text | tr -d '\r')
+  for _ in 1 2 3 4; do
+    case "$want" in
+      "$got"*) rest=${want:${#got}} ;;
+      *) [ -n "$got" ] && case "$got" in *"${want:0:4}"*) fail "typed '$got', wanted '$want'" ;; esac
+         rest=$want ;;  # an empty field can report its label as its text
+    esac
+    for ((i = 0; i < ${#rest}; i += 20)); do
+      local piece=${rest:$i:20}
+      adb shell input text "${piece// /%s}"
+    done
+    sleep 1
+    got=$(focused_text | tr -d '\r')
+    [ "$got" = "$want" ] && return 0
+    sleep 2
+  done
+  fail "could not type '$want' (field has '$got')"
+}
+
 adb install -r "$APK" || fail "install"
 # Safety: in test mode the app never opens the dialer or Messages (no 911, ever).
 adb shell 'touch /data/local/tmp/orbit-test-mode && chmod 644 /data/local/tmp/orbit-test-mode'
@@ -23,7 +58,7 @@ for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS; do adb 
 #    already filled in, so only a name is needed. Then wipe the app and do
 #    the manual setup below as well.
 seen0() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null; grep -q "$1" smoke/ui.xml; }
-adb shell am start -W -a android.intent.action.VIEW -d "orbit://relay/10.0.2.2:8080" app.orbit || fail "setup link did not open Orbit"
+timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "orbit://relay/10.0.2.2:8080" app.orbit || fail "setup link did not open Orbit"
 sleep 8
 adb exec-out screencap -p > smoke/0-setup-link.png
 seen0 "Relay set from your link" || fail "setup link did not fill in the relay"
@@ -36,8 +71,10 @@ m=re.search(r'text=\"Your name\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',
 print(f'{(int(m[1])+int(m[3]))//2} {(int(m[2])+int(m[4]))//2}' if m else '')")
 [ -n "$b" ] || fail "no name field on link setup"
 adb shell input tap $b; sleep 1
-adb shell input text "Link%sUser"
+typein "Link User"
 adb shell input keyevent KEYCODE_BACK; sleep 1
+# The keyboard has closed and moved Continue: find it on a fresh dump.
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null
 b=$(python3 -c "
 import re
 x=open('smoke/ui.xml').read()
@@ -50,9 +87,15 @@ grep -q '>http://10.0.2.2:8080<' smoke/prefs0.xml && grep -q '>Link User<' smoke
 adb exec-out screencap -p > smoke/0b-after-link-setup.png
 adb shell pm clear app.orbit
 for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS; do adb shell pm grant app.orbit android.permission.$p; done
+# pm clear removes the old task in the background. Launching straight away can
+# start a process that this removal then kills ("Destroy timeout of
+# remove-task"): a splash screen for ever and am start -W never returns.
+# Let the removal finish, and never wait on am start for ever.
+sleep 5
 
 # 1. First launch shows the setup screen.
-adb shell am start -W -n app.orbit/.MainActivity || fail "launch"
+launch() { timeout 60 adb shell am start -W -S -n app.orbit/.MainActivity; }
+launch || launch || fail "launch"
 sleep 8
 adb exec-out screencap -p > smoke/1-setup.png
 adb shell pidof app.orbit || fail "app died on first launch"
@@ -77,12 +120,12 @@ PY
 #    Continue must still enable and the saved address must come out clean.
 adb emu geo fix -122.4194 37.7749
 tap "Your name"
-adb shell input text "Smoke%sTest"
+typein "Smoke Test"
 adb shell input keyevent KEYCODE_BACK   # close the keyboard
 sleep 1
 tap "Relay address (http://…onion)"
 adb shell input keyevent KEYCODE_MOVE_END
-adb shell input text "HTTP://10.0.2.2:8080/"
+typein "http://HTTP://10.0.2.2:8080/"
 sleep 1
 adb exec-out screencap -p > smoke/1b-setup-filled.png
 adb shell input keyevent KEYCODE_BACK   # close the keyboard
@@ -101,7 +144,7 @@ grep -q "Sharing" smoke/2-main.xml || fail "main screen not shown"
 # 3. Create a circle through the UI: empty state button, type a name, tap Create.
 tap "Create or join"
 tap "New circle name, or paste an invite"
-adb shell input text "Family"
+typein "Family"
 sleep 1
 adb exec-out screencap -p > smoke/3a-create-sheet.png
 tap "Create circle"
@@ -130,7 +173,7 @@ tapdesc "Safety"
 adb exec-out screencap -p > smoke/4a-safety.png
 seen "Crash detection" || fail "safety sheet not shown"
 tap "Phone number"
-adb shell input text "+14155550100"
+typein "+14155550100"
 adb shell input keyevent KEYCODE_BACK
 sleep 1
 tap "Save phone number"
@@ -159,7 +202,7 @@ wait_for() { # wait_for <seconds> <command...>: retry every 10 s
   return 1
 }
 has_tiles() { [ "$(tiles)" -gt 0 ] 2>/dev/null; }
-front() { adb shell am start -W -n app.orbit/.MainActivity >/dev/null; sleep 3; }
+front() { timeout 60 adb shell am start -W -n app.orbit/.MainActivity >/dev/null; sleep 3; }
 # Switch relay through Safety > Relay server, the way a person would.
 use_relay() {
   front
@@ -170,14 +213,14 @@ use_relay() {
   tap "Relay address"
   adb shell input keyevent KEYCODE_MOVE_END
   adb shell input keyevent $(printf '67 %.0s' $(seq 1 80))
-  adb shell input text "$1"
+  typein "$1"
   adb shell input keyevent KEYCODE_BACK
   sleep 1
   tap "Use this relay"
   sleep 10
   adb emu geo fix -122.4194 37.7749
   adb shell "run-as app.orbit cat shared_prefs/orbit.xml" | grep -q ">$1<" || fail "relay setting not saved as $1"
-  adb shell pidof app.orbit || adb shell am start -W -n app.orbit/.MainActivity
+  adb shell pidof app.orbit || timeout 60 adb shell am start -W -n app.orbit/.MainActivity
 }
 
 # 5. Map tiles over the plain local relay: the map must actually draw tiles.
@@ -205,7 +248,7 @@ INV=$($FRIEND create "Road trip" "+14155550111") || fail "friend could not creat
 front
 tap "Invite"
 tap "New circle name, or paste an invite"
-adb shell input text "$INV"
+typein "$INV"
 adb shell input keyevent KEYCODE_BACK
 sleep 1
 tap "Join circle"
@@ -218,6 +261,7 @@ $FRIEND crash || fail "friend crash"
 wait_for 90 seen "Unresponsive for" || { adb exec-out screencap -p > smoke/8b-no-alert.png; fail "friend's crash alert not shown"; }
 # 911 guard: in test mode, "Call 911 now" must not leave Orbit or open the dialer.
 if seen "Call 911"; then
+  adb shell ls /data/local/tmp/orbit-test-mode >/dev/null || fail "test-mode file missing: refusing to tap Call 911"
   tap "Call 911"
   wait_for 30 seen "Call 911 now" || fail "emergency call sheet not shown"
   tap "Call 911 now"; sleep 2

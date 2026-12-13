@@ -61,7 +61,10 @@ pub fn policy_for(ctx: &DeviceContext) -> LocationPolicy {
     };
     if ctx.being_watched || ctx.app_in_foreground {
         // Live mode: only while someone is looking. Expires on the watcher side.
-        p.accuracy = if matches!(ctx.motion, MotionState::Stationary) { Balanced } else { High };
+        // With the map open, always use GPS (the screen is on anyway): Balanced
+        // switches GPS off, and where there is no Wi-Fi/cell location (emulator,
+        // countryside) a phone that stood still would never see itself move.
+        p.accuracy = if matches!(ctx.motion, MotionState::Stationary) && !ctx.app_in_foreground { Balanced } else { High };
         p.interval_s = p.interval_s.min(10);
         p.distance_filter_m = p.distance_filter_m.min(10.0);
         p.upload_every_s = p.upload_every_s.min(10);
@@ -138,6 +141,16 @@ mod tests {
         let p = policy_for(&ctx(MotionState::Driving, 8));
         assert_eq!(p.accuracy, Accuracy::Low);
         assert!(p.upload_every_s >= 1800);
+    }
+
+    #[test]
+    fn open_map_keeps_gps_on_when_standing_still() {
+        let mut c = ctx(MotionState::Stationary, 80);
+        c.app_in_foreground = true;
+        assert_eq!(policy_for(&c).accuracy, Accuracy::High);
+        c.app_in_foreground = false;
+        c.being_watched = true;
+        assert_eq!(policy_for(&c).accuracy, Accuracy::Balanced);
     }
 
     #[test]

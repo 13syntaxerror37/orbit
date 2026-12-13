@@ -7,3 +7,5 @@ android/app/build/
 ios/Generated/
 ios/Frameworks/
 ios/*.xcodeproj
+smoke/
+smoke-run.log
