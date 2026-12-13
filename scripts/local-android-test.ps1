@@ -2,7 +2,9 @@
 # Toolchain lives in D:\orbit-dev.
 #   .\scripts\local-android-test.ps1            # build everything, boot emulator, run smoke test
 #   .\scripts\local-android-test.ps1 -SkipBuild # reuse the last APK/relay/friend
-param([switch]$SkipBuild, [switch]$KeepEmulator)
+#   .\scripts\local-android-test.ps1 -SkipRust  # Kotlin-only change: reuse the .so files, run gradle
+#   .\scripts\local-android-test.ps1 -Avd orbit-ci-small   # 320x640 @160 dpi, like the CI emulator
+param([switch]$SkipBuild, [switch]$SkipRust, [switch]$KeepEmulator, [string]$Avd = 'orbit-api34')
 # 'Continue': in Windows PowerShell 5.1, 'Stop' turns any stderr line of a native tool
 # (cargo prints progress there) into a fatal error. Steps check $LASTEXITCODE instead.
 $ErrorActionPreference = 'Continue'
@@ -31,11 +33,11 @@ function Step($name, [scriptblock]$b) {
 
 if (-not $SkipBuild) {
   # Same as scripts/build-android.sh, but the host library is orbit_core.dll on Windows.
-  Step 'rust android libs' { cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 -o android/app/src/main/jniLibs build --release -p orbit-core }
+  if (-not $SkipRust) { Step 'rust android libs' { cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 -o android/app/src/main/jniLibs build --release -p orbit-core }
   Step 'kotlin bindings' {
     cargo build -p orbit-core
     cargo run -q -p uniffi-bindgen -- generate --library target/debug/orbit_core.dll --language kotlin --no-format --out-dir android/app/src/main/java
-  }
+  } }
   Step 'gradle assembleDebug' { Push-Location android; try { gradle assembleDebug --stacktrace } finally { Pop-Location } }
   Step 'relay + friend' {
     cargo build -p orbit-relay
@@ -43,16 +45,27 @@ if (-not $SkipBuild) {
   }
 }
 
-# Emulator: Pixel-like API 34 google_apis x86_64, like the CI runner.
-$avd = 'orbit-api34'
+# Emulators: API 34 google_apis x86_64 like the CI runner. orbit-api34 is a
+# Pixel 6 (1080x2400); orbit-ci-small matches CI's default 320x640 @160 dpi screen.
+$avd = $Avd
 if (-not (Test-Path "$env:ANDROID_AVD_HOME\$avd.ini")) {
   New-Item -ItemType Directory -Force $env:ANDROID_AVD_HOME | Out-Null
-  'no' | avdmanager create avd -n $avd -k 'system-images;android-34;google_apis;x86_64' -d pixel_6 --force
+  $small = $avd -eq 'orbit-ci-small'
+  'no' | avdmanager create avd -n $avd -k 'system-images;android-34;google_apis;x86_64' -d $(if ($small) { 'Nexus S' } else { 'pixel_6' }) --force
+  if ($small) {
+    $cfg = "$env:ANDROID_AVD_HOME\$avd.avd\config.ini"
+    $keep = Get-Content $cfg | Where-Object { $_ -notmatch '^(hw\.lcd\.(width|height|density)|hw\.ramSize|disk\.dataPartition\.size|showDeviceFrame)=' }
+    Set-Content $cfg -Encoding ascii ($keep + 'hw.lcd.width=320', 'hw.lcd.height=640', 'hw.lcd.density=160', 'hw.ramSize=2048', 'disk.dataPartition.size=6G', 'showDeviceFrame=no')
+  }
 }
 function Get-Booted { $o = & cmd /c "adb shell getprop sys.boot_completed 2>nul"; return ("$o".Trim() -eq '1') }
 Step 'boot emulator' {
   adb start-server *> $null
-  if (Get-Booted) { Write-Host 'reusing the running emulator' }
+  if (Get-Booted) {
+    $running = ((& cmd /c "adb emu avd name 2>nul") | Select-Object -First 1).Trim()
+    if ($running -ne $avd) { Write-Host "stopping $running to start $avd"; adb emu kill | Out-Null; Start-Sleep 8 }
+  }
+  if (Get-Booted) { Write-Host "reusing the running emulator ($avd)" }
   else {
     # Visible window so the run can be watched; emulator temp files go to D:.
     $script:emu = Start-Process emulator -PassThru -RedirectStandardOutput "$D\emulator.log" -RedirectStandardError "$D\emulator.err.log" `
