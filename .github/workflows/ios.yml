@@ -127,6 +127,8 @@ jobs:
           assert sam['trips_km'] and sam['trips_km'][0] > 2.5, sam
           assert sam['crash'].lower().startswith('checking') or sam['crash'].lower().startswith('needshelp'), sam
           assert sam['phone'], sam
+          assert r['location'].get('updates', 0) > 5, ("iOS stopped sending location updates", r['location'])
+          assert r['location'].get('blue_dot', 0) > 37.78, ("blue dot not following you", r['location'])
           me = [m for m in road[0]['members'] if m['me']][0]
           assert me['lat'] > 37.78, me
           assert r['my_trips_km'], "own drive not seen as a trip"

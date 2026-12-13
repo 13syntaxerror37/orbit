@@ -12,7 +12,9 @@ import org.osmdroid.util.MapTileIndex
  * Loads map tiles through the Rust core, i.e. through Tor via your relay, with
  * an on-disk cache. A tile server never sees your IP or which area you view.
  */
-class TorTileProvider : MapTileModuleProviderBase(2, 40) {
+// 8 tiles in flight at once: each one waits on a Tor round trip, so loading
+// them in parallel is what makes the map fill quickly.
+class TorTileProvider : MapTileModuleProviderBase(8, 64) {
     override fun getTileLoader(): TileLoader = object : TileLoader() {
         override fun loadTile(index: Long): Drawable? = runCatching<Drawable> {
             val bytes = OrbitApp.instance.client.fetchMapTile(

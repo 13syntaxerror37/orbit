@@ -108,6 +108,32 @@ pub struct OrbitClient {
 
 /// Constructors usable only from Rust (tests, CLI, the relay demo).
 impl OrbitClient {
+    fn tile_path(&self, z: u8, x: u32, y: u32) -> std::path::PathBuf {
+        self.dir.join("tiles").join(format!("{z}")).join(format!("{x}_{y}.png"))
+    }
+
+    /// Keep the on-phone tile cache bounded (about 60 MB): drop the oldest half when full.
+    fn trim_tile_cache(&self, max_files: usize) {
+        let mut files = vec![];
+        if let Ok(zs) = std::fs::read_dir(self.dir.join("tiles")) {
+            for z in zs.flatten() {
+                if let Ok(fs) = std::fs::read_dir(z.path()) {
+                    for f in fs.flatten() {
+                        let t = f.metadata().and_then(|m| m.modified()).ok();
+                        files.push((t, f.path()));
+                    }
+                }
+            }
+        }
+        if files.len() <= max_files {
+            return;
+        }
+        files.sort();
+        for (_, p) in files.iter().take(files.len() / 2) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
     pub fn with_transport(data_dir: &str, storage_key: &[u8], display_name: &str, transport: Arc<dyn Transport>, relay: &str) -> Result<Arc<Self>, OrbitError> {
         let storage_key: [u8; 32] = storage_key.try_into().map_err(|_| OrbitError::Invalid("storage key must be 32 bytes".into()))?;
         let dir = PathBuf::from(data_dir);
@@ -679,7 +705,7 @@ impl OrbitClient {
         if z > 19 || x >= 1u32 << z || y >= 1u32 << z {
             return Err(OrbitError::Invalid("tile out of range".into()));
         }
-        let path = self.dir.join("tiles").join(format!("{z}")).join(format!("{x}_{y}.png"));
+        let path = self.tile_path(z, x, y);
         if let Ok(b) = std::fs::read(&path) {
             return Ok(b);
         }
@@ -689,6 +715,36 @@ impl OrbitClient {
             let _ = std::fs::write(&path, &bytes);
         }
         Ok(bytes)
+    }
+
+    /// Warm the tile cache around a point so zooming out is instant: a 3x3
+    /// block at each of the three zoom levels above `zoom` (at most 27 small
+    /// tiles, fetched once and then kept on the phone). Also trims the cache.
+    pub fn prefetch_tiles(&self, lat: f64, lon: f64, zoom: u8) {
+        let mut want = vec![];
+        for z in zoom.saturating_sub(3)..zoom {
+            let (cx, cy) = crate::geo::tile_xy(lat, lon, z);
+            let n = 1i64 << z;
+            for dx in -1i64..=1 {
+                for dy in -1i64..=1 {
+                    let (x, y) = (cx as i64 + dx, cy as i64 + dy);
+                    if x >= 0 && y >= 0 && x < n && y < n {
+                        want.push((z, x as u32, y as u32));
+                    }
+                }
+            }
+        }
+        let todo: Vec<_> = want.into_iter().filter(|(z, x, y)| !self.tile_path(*z, *x, *y).exists()).collect();
+        std::thread::scope(|s| {
+            for chunk in todo.chunks(todo.len().div_ceil(6).max(1)) {
+                s.spawn(move || {
+                    for (z, x, y) in chunk {
+                        let _ = self.fetch_map_tile(*z, *x, *y);
+                    }
+                });
+            }
+        });
+        self.trim_tile_cache(TILE_CACHE_MAX_FILES);
     }
 
     pub fn set_network_active(&self, active: bool) {
@@ -1083,6 +1139,8 @@ fn load(path: &std::path::Path, key: &[u8; 32]) -> Result<State, OrbitError> {
     st.ext = if rest.is_empty() { Ext::default() } else { postcard::from_bytes(rest).unwrap_or_default() };
     Ok(st)
 }
+
+const TILE_CACHE_MAX_FILES: usize = 4000;
 
 /// Your own entry in a new circle, already showing your last known position.
 fn own_member(st: &State) -> MemberState {

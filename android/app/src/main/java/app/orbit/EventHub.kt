@@ -17,6 +17,8 @@ import uniffi.orbit.SharingState
 /** Fans Rust events out to the UI and to notifications. */
 class EventHub {
     val circles = MutableStateFlow<List<CircleSummary>>(emptyList())
+    /** Your own latest position, for the blue dot. Stays on the phone. */
+    val myLocation = MutableStateFlow<android.location.Location?>(null)
     private val _events = MutableSharedFlow<CircleEvent>(extraBufferCapacity = 64)
     val events = _events.asSharedFlow()
 

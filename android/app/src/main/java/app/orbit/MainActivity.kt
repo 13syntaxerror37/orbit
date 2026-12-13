@@ -59,6 +59,9 @@ import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.Polygon
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import org.osmdroid.util.BoundingBox
 import uniffi.orbit.Trip
 import uniffi.orbit.CrashPhase
@@ -123,6 +126,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         visible = true
+        LocationService.onVisibilityChanged?.invoke()
         if (!OrbitApp.isConfigured(this)) return
         CrashGuard.refresh(this)
         io { app.client.setNetworkActive(true); app.events.publish(this, app.client.sync(now())) }
@@ -130,6 +134,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         visible = false
+        LocationService.onVisibilityChanged?.invoke()
         if (OrbitApp.isConfigured(this)) io { app.client.setNetworkActive(false) }
         super.onPause()
     }
@@ -232,6 +237,8 @@ class MainActivity : ComponentActivity() {
         var focus by remember { mutableStateOf<Member?>(null) }
         var tripsFor by remember { mutableStateOf<Member?>(null) }
         var shownTrip by remember { mutableStateOf<Trip?>(null) }
+        val me by app.events.myLocation.collectAsState()
+        var recenter by remember { mutableIntStateOf(0) }
         LaunchedEffect(Unit) {
             withContext(Dispatchers.IO) {
                 app.events.circles.value = app.client.circles()
@@ -269,7 +276,15 @@ class MainActivity : ComponentActivity() {
             },
         ) { _ ->
             Box(Modifier.fillMaxSize()) {
-                OrbitMap(circle, focus, shownTrip)
+                OrbitMap(circle, focus, shownTrip, me, recenter)
+                // Recenter: zoom back to your blue dot. Sits just above the bottom sheet.
+                Surface(
+                    onClick = { focus = null; shownTrip = null; recenter++ },
+                    enabled = me != null,
+                    shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 316.dp).size(48.dp)
+                        .semantics { contentDescription = if (me != null) "Center on my location" else "Finding your location" },
+                ) { Box(contentAlignment = Alignment.Center) { LocateIcon(if (me != null) Color(0xFF1A73E8) else Color.Gray) } }
                 var tilesBroken by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     while (true) {
@@ -432,6 +447,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Crosshair "my location" icon (not in the core icon set). */
+    @Composable
+    private fun LocateIcon(color: Color) {
+        androidx.compose.foundation.Canvas(Modifier.size(24.dp)) {
+            val c = center; val r = size.minDimension / 2
+            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = r * 0.18f)
+            drawCircle(color, radius = r * 0.62f, center = c, style = stroke)
+            drawCircle(color, radius = r * 0.3f, center = c)
+            val w = r * 0.18f
+            drawLine(color, androidx.compose.ui.geometry.Offset(c.x, 0f), androidx.compose.ui.geometry.Offset(c.x, r * 0.38f), w)
+            drawLine(color, androidx.compose.ui.geometry.Offset(c.x, size.height), androidx.compose.ui.geometry.Offset(c.x, size.height - r * 0.38f), w)
+            drawLine(color, androidx.compose.ui.geometry.Offset(0f, c.y), androidx.compose.ui.geometry.Offset(r * 0.38f, c.y), w)
+            drawLine(color, androidx.compose.ui.geometry.Offset(size.width, c.y), androidx.compose.ui.geometry.Offset(size.width - r * 0.38f, c.y), w)
+        }
+    }
+
     @Composable
     private fun SmallRound(icon: ImageVector, label: String, onClick: () -> Unit) {
         FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(36.dp), shape = CircleShape) {
@@ -502,8 +533,11 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun OrbitMap(circle: CircleSummary?, focus: Member?, trip: Trip?) {
-        var centered by remember(circle?.id) { mutableStateOf(false) }
+    private fun OrbitMap(circle: CircleSummary?, focus: Member?, trip: Trip?, me: android.location.Location?, recenter: Int) {
+        // Open on yourself once; after that only the recenter button moves the map to you.
+        var centered by remember { mutableStateOf(false) }
+        var handledRecenter by remember { mutableIntStateOf(0) }
+        val myId = remember { runCatching { app.client.myId() }.getOrDefault("") }
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -523,10 +557,29 @@ class MainActivity : ComponentActivity() {
                 map.overlays.clear()
                 circle?.members?.forEach { m ->
                     val f = m.lastFix ?: return@forEach
+                    if (m.id == myId && me != null) return@forEach // you are the blue dot
                     map.overlays.add(Marker(map).apply {
                         position = GeoPoint(f.lat, f.lon)
                         title = m.displayName
                         icon = AvatarMarker.drawable(map.resources, m.id, m.displayName, m.sosActive, m.sharing is SharingState.Paused)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    })
+                }
+                me?.let { loc ->
+                    val p = GeoPoint(loc.latitude, loc.longitude)
+                    if (loc.hasAccuracy() && loc.accuracy > 15f) {
+                        map.overlays.add(Polygon(map).apply {
+                            points = Polygon.pointsAsCircle(p, loc.accuracy.toDouble())
+                            fillPaint.color = android.graphics.Color.argb(40, 26, 115, 232)
+                            outlinePaint.color = android.graphics.Color.argb(90, 26, 115, 232)
+                            outlinePaint.strokeWidth = 2f
+                            setOnClickListener { _, _, _ -> false }
+                        })
+                    }
+                    map.overlays.add(Marker(map).apply {
+                        position = p
+                        title = "You"
+                        icon = BlueDot.drawable(map.resources)
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                     })
                 }
@@ -542,10 +595,23 @@ class MainActivity : ComponentActivity() {
                     map.invalidate()
                     return@AndroidView
                 }
-                val target = focus?.lastFix ?: if (!centered) circle?.members?.firstNotNullOfOrNull { it.lastFix } else null
-                target?.let {
-                    if (map.zoomLevelDouble < 12.0) map.controller.setZoom(15.0)
-                    map.controller.animateTo(GeoPoint(it.lat, it.lon)); centered = true
+                val mine = me?.let { GeoPoint(it.latitude, it.longitude) }
+                when {
+                    recenter != handledRecenter && mine != null -> {
+                        handledRecenter = recenter
+                        map.controller.animateTo(mine, 17.0, 600L); centered = true
+                    }
+                    focus?.lastFix != null -> focus.lastFix!!.let {
+                        if (map.zoomLevelDouble < 12.0) map.controller.setZoom(15.0)
+                        map.controller.animateTo(GeoPoint(it.lat, it.lon))
+                    }
+                    !centered && mine != null -> {
+                        map.controller.setZoom(16.0); map.controller.setCenter(mine); centered = true
+                        io { app.client.prefetchTiles(mine.latitude, mine.longitude, 16u) } // instant zoom-out
+                    }
+                    !centered -> circle?.members?.firstOrNull { it.id == myId }?.lastFix?.let {
+                        map.controller.setZoom(16.0); map.controller.setCenter(GeoPoint(it.lat, it.lon))
+                    }
                 }
                 map.invalidate()
             },

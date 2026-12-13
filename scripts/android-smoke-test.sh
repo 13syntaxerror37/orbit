@@ -183,6 +183,17 @@ sleep 5
 adb exec-out screencap -p > smoke/5-map-local.png
 echo "tiles over local relay: $(tiles)"
 
+# 5b. Your own location: blue dot + recenter button, and your card shows a place, not "Waiting for location".
+wait_for 60 seen "Center on my location" || { adb exec-out screencap -p > smoke/5b-no-location.png; fail "own location never reached the map (no blue dot)"; }
+front
+seen "Waiting for location" && { adb exec-out screencap -p > smoke/5b-waiting.png; fail "own card still says Waiting for location"; }
+read -r W H < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')
+adb shell input swipe $((W / 4)) $((H / 5)) $((W * 3 / 4)) $((H * 2 / 5)) 300   # pan the map away...
+sleep 1
+tapdesc "Center on my location"            # ...and come back
+sleep 2
+adb exec-out screencap -p > smoke/5b-recenter.png
+
 # 8. A friend in the circle (a scripted second phone on the same relay):
 #    join their circle by invite, see them drive, see their trip on the map,
 #    get their crash alert with the live "unresponsive" timer.

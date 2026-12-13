@@ -38,3 +38,24 @@ object AvatarMarker {
         return BitmapDrawable(res, bmp)
     }
 }
+
+/** Your own position: a blue dot with a white ring, like other map apps. */
+object BlueDot {
+    private var cached: BitmapDrawable? = null
+
+    fun drawable(res: Resources): BitmapDrawable = cached ?: run {
+        val d = res.displayMetrics.density
+        val size = (26 * d).toInt()
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val r = size / 2f
+        p.color = android.graphics.Color.WHITE
+        p.setShadowLayer(3 * d, 0f, 1f * d, 0x50000000)
+        c.drawCircle(r, r, r - 3 * d, p)
+        p.clearShadowLayer()
+        p.color = android.graphics.Color.rgb(26, 115, 232)
+        c.drawCircle(r, r, r - 6 * d, p)
+        BitmapDrawable(res, bmp).also { cached = it }
+    }
+}

@@ -9,6 +9,10 @@ import UIKit
 @MainActor
 final class LocationManager: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
+    /// Significant-change, visit and region monitoring live on their own
+    /// manager: sharing one with standard updates made iOS deliver a single
+    /// fix and then nothing (found by the simulator drive test).
+    private let wake = CLLocationManager()
     private let motionManager = CMMotionActivityManager()
     private weak var model: AppModel?
     private var motion: MotionState = .unknown
@@ -21,6 +25,7 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
         self.model = model
         super.init()
         manager.delegate = self
+        wake.delegate = self
         manager.pausesLocationUpdatesAutomatically = true
         manager.activityType = .other
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -41,13 +46,17 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
         switch m.authorizationStatus {
         case .authorizedWhenInUse:
+            guard m === manager else { return }
             m.requestAlwaysAuthorization() // shown after the user has seen the app
+            current = nil // (re)start updates now that we're allowed to
             applyPolicy()
         case .authorizedAlways:
-            m.allowsBackgroundLocationUpdates = true
-            m.showsBackgroundLocationIndicator = true
-            m.startMonitoringSignificantLocationChanges()
-            m.startMonitoringVisits()
+            guard m === manager else { return }
+            manager.allowsBackgroundLocationUpdates = true
+            manager.showsBackgroundLocationIndicator = true
+            wake.startMonitoringSignificantLocationChanges()
+            wake.startMonitoringVisits()
+            current = nil
             applyPolicy()
         default: break
         }
@@ -96,15 +105,15 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
         guard let model, CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else { return }
         let places = model.circles.flatMap(\.places).prefix(20)
         let wanted = Set(places.map(\.id))
-        for r in manager.monitoredRegions where !wanted.contains(r.identifier) { manager.stopMonitoring(for: r) }
-        for p in places where !manager.monitoredRegions.contains(where: { $0.identifier == p.id }) {
-            manager.startMonitoring(for: CLCircularRegion(center: .init(latitude: p.lat, longitude: p.lon), radius: CLLocationDistance(p.radiusM), identifier: p.id))
+        for r in wake.monitoredRegions where !wanted.contains(r.identifier) { wake.stopMonitoring(for: r) }
+        for p in places where !wake.monitoredRegions.contains(where: { $0.identifier == p.id }) {
+            wake.startMonitoring(for: CLCircularRegion(center: .init(latitude: p.lat, longitude: p.lon), radius: CLLocationDistance(p.radiusM), identifier: p.id))
         }
     }
 
-    func locationManager(_ m: CLLocationManager, didEnterRegion region: CLRegion) { m.requestLocation() }
-    func locationManager(_ m: CLLocationManager, didExitRegion region: CLRegion) { m.requestLocation() }
-    func locationManager(_ m: CLLocationManager, didVisit visit: CLVisit) { m.requestLocation() }
+    func locationManager(_ m: CLLocationManager, didEnterRegion region: CLRegion) { oneShot() }
+    func locationManager(_ m: CLLocationManager, didExitRegion region: CLRegion) { oneShot() }
+    func locationManager(_ m: CLLocationManager, didVisit visit: CLVisit) { oneShot() }
     func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {
         Self.note("fail: \(error)")
     }
@@ -116,6 +125,15 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
 
     /// iOS paused updates (it thinks we stopped). Significant-change and visit
     /// monitoring wake us when we move again; if the app is open, resume now.
+    /// A single fix when GPS is otherwise off. (With updates running, a
+    /// one-shot request would replace them, so skip it.)
+    private func oneShot() {
+        if current?.accuracy == .passive || current == nil { manager.requestLocation() }
+    }
+
+    /// Latest own position for the blue dot and the recenter button.
+    private(set) var lastLocation: CLLocation?
+
     func locationManagerDidPauseLocationUpdates(_ m: CLLocationManager) {
         current = nil
         if foreground { applyPolicy() }
@@ -127,6 +145,7 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
         Self.diag["auth"] = m.authorizationStatus.rawValue
         Self.diag["filter"] = m.distanceFilter
         guard let model else { return }
+        if let l = locations.last { lastLocation = l; NotificationCenter.default.post(name: .orbitMyLocation, object: l) }
         let ctx = context()
         let client = model.client
         let fixes = locations.filter { $0.horizontalAccuracy >= 0 }.map {
@@ -154,4 +173,8 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
             }
         }
     }
+}
+
+extension Notification.Name {
+    static let orbitMyLocation = Notification.Name("orbitMyLocation")
 }

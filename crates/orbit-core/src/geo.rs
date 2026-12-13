@@ -5,6 +5,15 @@ use crate::model::{LocationFix, Place};
 const EARTH_RADIUS_M: f64 = 6_371_008.8;
 
 /// Great-circle distance in metres.
+/// Web-Mercator tile containing a point at zoom `z`.
+pub fn tile_xy(lat: f64, lon: f64, z: u8) -> (u32, u32) {
+    let n = (1u64 << z) as f64;
+    let lat = lat.clamp(-85.0511, 85.0511).to_radians();
+    let x = ((lon + 180.0) / 360.0 * n).floor().clamp(0.0, n - 1.0);
+    let y = ((1.0 - (lat.tan() + 1.0 / lat.cos()).ln() / std::f64::consts::PI) / 2.0 * n).floor().clamp(0.0, n - 1.0);
+    (x as u32, y as u32)
+}
+
 pub fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
     let dp = (lat2 - lat1).to_radians();
@@ -135,6 +144,11 @@ mod tests {
 
     fn fix(lat: f64, lon: f64, acc: f32) -> LocationFix {
         LocationFix { lat, lon, accuracy_m: acc, speed_mps: None, battery_pct: None, charging: false, timestamp_ms: 0 }
+    }
+
+    #[test]
+    fn tile_of_san_francisco() {
+        assert_eq!(tile_xy(37.7749, -122.4194, 12), (655, 1583));
     }
 
     #[test]

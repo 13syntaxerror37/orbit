@@ -49,6 +49,30 @@ class LocationService : Service() {
         lm = getSystemService(LocationManager::class.java)
         val main = android.os.Handler(mainLooper)
         CrashGuard.onPolicyMayChange = { main.post { applyPolicy() } }
+        // The app came on screen or left it: switch between live and battery-saving updates.
+        onVisibilityChanged = { main.post { applyPolicy(); if (MainActivity.visible) freshFix() } }
+    }
+
+    /** Show yourself straight away: the OS's last known fix, then one fresh fix. */
+    @SuppressLint("MissingPermission")
+    private fun freshFix() {
+        runCatching {
+            lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+        }.getOrNull()?.let { last ->
+            OrbitApp.instance.events.myLocation.value = OrbitApp.instance.events.myLocation.value?.takeIf { it.time > last.time } ?: last
+            // Only feed it to your circles if it is recent.
+            if (System.currentTimeMillis() - last.time < 2 * 60_000) onFix(last)
+        }
+        val provider = when {
+            Build.VERSION.SDK_INT >= 31 && lm.hasProvider(LocationManager.FUSED_PROVIDER) -> LocationManager.FUSED_PROVIDER
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+            else -> LocationManager.NETWORK_PROVIDER
+        }
+        runCatching {
+            LocationManagerCompat.getCurrentLocation(lm, provider, android.os.CancellationSignal(), ContextCompat.getMainExecutor(this)) { loc ->
+                loc?.let { onFix(it) }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -60,13 +84,16 @@ class LocationService : Service() {
         }
         CrashGuard.refresh(this)
         ServiceCompat.startForeground(this, 1, statusNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        current = null
         applyPolicy()
+        if (intent?.action == null) freshFix()
         return START_STICKY
     }
 
     override fun onDestroy() {
         LocationManagerCompat.removeUpdates(lm, listener)
         CrashGuard.onPolicyMayChange = null
+        onVisibilityChanged = null
         scope.cancel()
         super.onDestroy()
     }
@@ -86,6 +113,8 @@ class LocationService : Service() {
     }
 
     private fun onFix(loc: Location) {
+        // The blue dot follows you even while paused: it is only shown to you.
+        OrbitApp.instance.events.myLocation.value = loc
         // Speed-based motion estimate: no Play Services needed.
         motion = when {
             !loc.hasSpeed() -> MotionState.UNKNOWN
@@ -102,8 +131,9 @@ class LocationService : Service() {
         )
         scope.launch {
             val app = OrbitApp.instance
-            val syncNow = app.client.onLocation(fix, ctx)
+            val syncNow = runCatching { app.client.onLocation(fix, ctx) }.getOrDefault(false)
             if (syncNow) runCatching { app.events.publish(this@LocationService, app.client.sync(System.currentTimeMillis().toULong())) }
+            else if (MainActivity.visible) app.events.circles.value = app.client.circles() // your own card updates at once
             CrashGuard.refresh(this@LocationService)
             applyPolicy()
             updateNotification()
@@ -164,6 +194,8 @@ class LocationService : Service() {
     }
 
     companion object {
+        /** Set while the service runs; MainActivity calls it from onResume/onPause. */
+        @Volatile var onVisibilityChanged: (() -> Unit)? = null
         const val ACTION_PAUSE = "app.orbit.PAUSE"
         const val ACTION_RESUME = "app.orbit.RESUME"
         const val ACTION_CRASH_OK = "app.orbit.CRASH_OK"
