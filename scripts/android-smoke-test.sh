@@ -206,8 +206,15 @@ front() { timeout 60 adb shell am start -W -n app.orbit/.MainActivity >/dev/null
 # Switch relay through Safety > Relay server, the way a person would.
 use_relay() {
   front
-  tapdesc "Safety"
   read -r W H < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')
+  # A friend's crash alert (step 8) pulls the member list up over the top bar;
+  # drag it back down so the Safety button can be tapped.
+  for _ in 1 2 3; do
+    tapdesc "Safety"
+    seen "Crash detection" && break
+    adb shell input swipe $((W / 2)) $((H * 12 / 100)) $((W / 2)) $((H * 90 / 100)) 400; sleep 2
+  done
+  seen "Crash detection" || fail "safety sheet did not open"
   for _ in 1 2 3 4; do adb shell input swipe $((W / 2)) $((H * 85 / 100)) $((W / 2)) $((H * 25 / 100)) 300; sleep 1; done
   adb exec-out screencap -p > smoke/relay-field.png
   tap "Relay address"
