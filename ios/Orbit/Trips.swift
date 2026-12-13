@@ -1,3 +1,4 @@
+import CoreLocation
 import SwiftUI
 
 /// Past week of trips for one person, worked out on this phone.
@@ -82,6 +83,12 @@ extension Notification.Name {
 ///   -ciJoin <invite>          join a circle on launch
 ///   -ciReport 1               write Documents/ci-report.json every 3 s
 ///   -ciOpenTrips "Circle|Name" open someone's trips after 45 s
+///   -ciDrive <seconds>        after 20 s, feed a northbound drive (13 m/s, a
+///                             fix every 2 s) through the normal location
+///                             callback. GitHub's simulators ignore repeated
+///                             `simctl location set` (MapKit's own dot stays
+///                             put too), so this drives everything after
+///                             Core Location: the core, trips, sync, the map.
 @MainActor
 enum CIHarness {
     static func start(_ model: AppModel) {
@@ -96,6 +103,21 @@ enum CIHarness {
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(45))
                     NotificationCenter.default.post(name: .orbitCIOpenTrips, object: (parts[0], parts[1]))
+                }
+            }
+        }
+        let drive = d.integer(forKey: "ciDrive")
+        if drive > 0 {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(20))
+                let start = Date()
+                var lat = 37.7749
+                while Date().timeIntervalSince(start) < Double(drive) {
+                    lat += 26.0 / 111_320.0 // 26 m north every 2 s
+                    let loc = CLLocation(coordinate: .init(latitude: lat, longitude: -122.4194), altitude: 10,
+                                         horizontalAccuracy: 5, verticalAccuracy: 5, course: 0, speed: 13, timestamp: Date())
+                    model.location.locationManager(CLLocationManager(), didUpdateLocations: [loc])
+                    try? await Task.sleep(for: .seconds(2))
                 }
             }
         }

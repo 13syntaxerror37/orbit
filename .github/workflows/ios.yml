@@ -96,7 +96,7 @@ jobs:
           xcrun simctl privacy "$DEV" grant location-always "$BID" || xcrun simctl privacy "$DEV" grant location "$BID" || true
           xcrun simctl location "$DEV" set 37.7749,-122.4194
           xcrun simctl launch "$DEV" "$BID" -displayName "iOS Tester" -relay "http://127.0.0.1:8081" \
-            -ciJoin "$INV" -ciReport 1 -ciOpenTrips "Road trip|Sam Friend"
+            -ciJoin "$INV" -ciReport 1 -ciOpenTrips "Road trip|Sam Friend" -ciDrive 140
           sleep 15
           $FRIEND drive 37.7749 -122.4194 4
           $FRIEND crash
@@ -130,7 +130,7 @@ jobs:
           assert sam['crash'].lower().startswith('checking') or sam['crash'].lower().startswith('needshelp'), sam
           assert sam['phone'], sam
           assert r['location'].get('updates', 0) > 5, ("iOS stopped sending location updates", r['location'])
-          assert r['location'].get('blue_dot', 0) > 37.78, ("blue dot not following you", r['location'])
+          assert r['location'].get('blue_dot', 0) > 37.7, ("blue dot never shown", r['location'])
           me = [m for m in road[0]['members'] if m['me']][0]
           assert me['lat'] > 37.78, me
           assert r['my_trips_km'], "own drive not seen as a trip"
