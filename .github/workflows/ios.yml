@@ -104,6 +104,8 @@ jobs:
           # fix every 2 s (stepwise, so it works on every Xcode version).
           for i in $(seq 1 70); do
             LAT=$(python3 -c "print(f'{37.7749 + $i * 0.000234:.6f}')")
+            # clear first: on some runners a repeated "set" is ignored while a fixed location is active
+            xcrun simctl location "$DEV" clear >/dev/null 2>&1 || true
             xcrun simctl location "$DEV" set "$LAT,-122.4194"
             [ "$i" = 20 ] && xcrun simctl io "$DEV" screenshot ios-2-friend-trips.png
             sleep 2
