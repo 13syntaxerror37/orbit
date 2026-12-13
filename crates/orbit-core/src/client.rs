@@ -197,7 +197,7 @@ impl OrbitClient {
             rand::thread_rng().fill_bytes(&mut idb);
             let me = st.identity.public_id();
             let mut members = BTreeMap::new();
-            members.insert(me, MemberState::new(st.display_name.clone(), Some(st.identity.dh_public())));
+            members.insert(me, own_member(st));
             let c = CircleState { id: hex(&idb), name, key: CircleKey::generate(0), cursor: 0, members, places: vec![], places_version: 0, my_geofence: Default::default(), watchers: Default::default() };
             let id = c.id.clone();
             st.circles.push(c);
@@ -234,7 +234,7 @@ impl OrbitClient {
             }
             let key = CircleKey::from_parts(inv.epoch, &inv.key)?;
             let mut members = BTreeMap::new();
-            members.insert(st.identity.public_id(), MemberState::new(st.display_name.clone(), Some(st.identity.dh_public())));
+            members.insert(st.identity.public_id(), own_member(st));
             st.circles.push(CircleState { id: inv.circle_id.clone(), name: inv.circle_name, key, cursor: 0, members, places: vec![], places_version: 0, my_geofence: Default::default(), watchers: Default::default() });
             let hello = CircleMessage::Hello { display_name: st.display_name.clone(), dh_public: st.identity.dh_public() };
             queue(st, &inv.circle_id, &hello)?;
@@ -242,6 +242,10 @@ impl OrbitClient {
             queue(st, &inv.circle_id, &sharing)?;
             if let Some(p) = st.ext.my_phone.clone() {
                 queue(st, &inv.circle_id, &CircleMessage::Profile { phone: Some(p) })?;
+            }
+            // Show up on the map right away, not only after the next GPS fix.
+            if let (Some(f), SharingState::Sharing) = (st.my_history.last().copied(), &st.sharing) {
+                queue(st, &inv.circle_id, &CircleMessage::Locations { fixes: vec![f] })?;
             }
             Ok(inv.circle_id)
         })
@@ -1078,4 +1082,15 @@ fn load(path: &std::path::Path, key: &[u8; 32]) -> Result<State, OrbitError> {
     // Files from before `Ext` existed simply end here.
     st.ext = if rest.is_empty() { Ext::default() } else { postcard::from_bytes(rest).unwrap_or_default() };
     Ok(st)
+}
+
+/// Your own entry in a new circle, already showing your last known position.
+fn own_member(st: &State) -> MemberState {
+    let mut m = MemberState::new(st.display_name.clone(), Some(st.identity.dh_public()));
+    if let Some(f) = st.my_history.last().copied() {
+        m.last_fix = Some(f);
+        m.last_seen_ms = Some(f.timestamp_ms);
+        m.battery_pct = f.battery_pct;
+    }
+    m
 }

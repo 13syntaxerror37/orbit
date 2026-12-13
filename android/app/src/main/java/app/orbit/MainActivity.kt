@@ -357,7 +357,8 @@ class MainActivity : ComponentActivity() {
                 Text("${circle.members.size} in ${circle.name}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-                    items(circle.members, key = { it.id }) { m -> MemberCard(circle, m, onTrips = { onTrips(m) }) { onFocus(m) } }
+                    // Anyone in a crash alert goes to the top, where it can't be missed.
+                    items(circle.members.sortedBy { if (it.crash != null && it.crash?.phase != CrashPhase.OKAY) 0 else 1 }, key = { it.id }) { m -> MemberCard(circle, m, onTrips = { onTrips(m) }) { onFocus(m) } }
                 }
             }
         }

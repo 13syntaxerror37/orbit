@@ -116,7 +116,7 @@ struct ContentView: View {
                 Text("\(c.members.count) in \(c.name)").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                 ScrollView {
                     VStack(spacing: 8) {
-                        ForEach(c.members, id: \.id) { m in
+                        ForEach(c.members.sorted { ($0.crash != nil && $0.crash?.phase != .okay ? 0 : 1) < ($1.crash != nil && $1.crash?.phase != .okay ? 0 : 1) }, id: \.id) { m in
                             MemberCard(member: m, circle: c, onTrips: { tripsFor = m; sheet = .trips }).onTapGesture { focus = m; shownTrip = nil }
                         }
                     }

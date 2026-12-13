@@ -93,7 +93,7 @@ jobs:
           INV=$($FRIEND create "Road trip" "+14155550111")
           xcrun simctl terminate "$DEV" "$BID" || true
           xcrun simctl uninstall "$DEV" "$BID"; xcrun simctl install "$DEV" "$APP"
-          xcrun simctl privacy "$DEV" grant location "$BID" || true
+          xcrun simctl privacy "$DEV" grant location-always "$BID" || xcrun simctl privacy "$DEV" grant location "$BID" || true
           xcrun simctl location "$DEV" set 37.7749,-122.4194
           xcrun simctl launch "$DEV" "$BID" -displayName "iOS Tester" -relay "http://127.0.0.1:8081" \
             -ciJoin "$INV" -ciReport 1 -ciOpenTrips "Road trip|Sam Friend"

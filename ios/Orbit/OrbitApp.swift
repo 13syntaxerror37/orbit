@@ -62,7 +62,9 @@ struct RootView: View {
                 Text("Close Orbit from the app switcher and open it again to connect to the new relay.")
             }
             .onChange(of: phase) { p in
-                model.setForeground(p == .active)
+                // .inactive is still on screen (a permission prompt, Control
+                // Center): keep the live dot moving until we're really hidden.
+                model.setForeground(p != .background)
                 if p == .background { model.scheduleBackgroundSync() }
             }
     }
