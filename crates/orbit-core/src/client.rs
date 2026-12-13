@@ -108,6 +108,18 @@ pub struct OrbitClient {
 
 /// Constructors usable only from Rust (tests, CLI, the relay demo).
 impl OrbitClient {
+    fn store_tile(&self, z: u8, x: u32, y: u32, bytes: &[u8]) {
+        let path = self.tile_path(z, x, y);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+            // Write then rename, so the map never reads half a tile.
+            let tmp = path.with_extension("part");
+            if std::fs::write(&tmp, bytes).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+    }
+
     fn tile_path(&self, z: u8, x: u32, y: u32) -> std::path::PathBuf {
         self.dir.join("tiles").join(format!("{z}")).join(format!("{x}_{y}.png"))
     }
@@ -710,23 +722,22 @@ impl OrbitClient {
             return Ok(b);
         }
         let bytes = self.transport.get(&format!("{}/{z}/{x}/{y}", crate::wire::TILE_PATH))?;
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-            let _ = std::fs::write(&path, &bytes);
-        }
+        self.store_tile(z, x, y, &bytes);
         Ok(bytes)
     }
 
-    /// Warm the tile cache around a point so zooming out is instant: a 3x3
-    /// block at each of the three zoom levels above `zoom` (at most 27 small
-    /// tiles, fetched once and then kept on the phone). Also trims the cache.
+    /// Warm the tile cache around a point, so the map opens instantly: a
+    /// 5x5 block at `zoom` and 3x3 blocks at the two levels above (about 43
+    /// tiles, under 1 MB, fetched once and then kept on the phone). Tiles go
+    /// out pipelined over a few Tor streams instead of one stream each.
+    /// Also trims the cache.
     pub fn prefetch_tiles(&self, lat: f64, lon: f64, zoom: u8) {
         let mut want = vec![];
-        for z in zoom.saturating_sub(3)..zoom {
+        for (z, r) in [(zoom, 2i64), (zoom.saturating_sub(1), 1), (zoom.saturating_sub(2), 1)] {
             let (cx, cy) = crate::geo::tile_xy(lat, lon, z);
             let n = 1i64 << z;
-            for dx in -1i64..=1 {
-                for dy in -1i64..=1 {
+            for dy in -r..=r {
+                for dx in -r..=r {
                     let (x, y) = (cx as i64 + dx, cy as i64 + dy);
                     if x >= 0 && y >= 0 && x < n && y < n {
                         want.push((z, x as u32, y as u32));
@@ -735,15 +746,24 @@ impl OrbitClient {
             }
         }
         let todo: Vec<_> = want.into_iter().filter(|(z, x, y)| !self.tile_path(*z, *x, *y).exists()).collect();
-        std::thread::scope(|s| {
-            for chunk in todo.chunks(todo.len().div_ceil(6).max(1)) {
-                s.spawn(move || {
-                    for (z, x, y) in chunk {
-                        let _ = self.fetch_map_tile(*z, *x, *y);
-                    }
-                });
-            }
-        });
+        if !todo.is_empty() {
+            // Up to 4 streams in parallel, each carrying a share of the tiles.
+            std::thread::scope(|s| {
+                for chunk in todo.chunks(todo.len().div_ceil(4)) {
+                    s.spawn(move || {
+                        let paths: Vec<String> = chunk.iter().map(|(z, x, y)| format!("{}/{z}/{x}/{y}", crate::wire::TILE_PATH)).collect();
+                        for ((z, x, y), r) in chunk.iter().zip(self.transport.get_many(&paths)) {
+                            match r {
+                                Ok(bytes) => self.store_tile(*z, *x, *y, &bytes),
+                                Err(_) => {
+                                    let _ = self.fetch_map_tile(*z, *x, *y); // retry alone
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        }
         self.trim_tile_cache(TILE_CACHE_MAX_FILES);
     }
 

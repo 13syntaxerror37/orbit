@@ -108,7 +108,15 @@ final class AppModel: ObservableObject {
         let c = client
         Task.detached { c.setNetworkActive(active: active) }
         location.foreground = active
-        if active { crash.refresh(); Task.detached { await self.sync() } }
+        if active {
+            crash.refresh(); Task.detached { await self.sync() }
+            // Only while Orbit is open: load the map around you ahead of time
+            // (skipped when already cached, so repeat opens cost nothing).
+            DispatchQueue.global(qos: .utility).async {
+                let weekAgo = AppModel.nowMs() - 7 * 86_400_000
+                if let f = c.myHistory(sinceMs: weekAgo, simplifyM: 0).last { c.prefetchTiles(lat: f.lat, lon: f.lon, zoom: 16) }
+            }
+        }
     }
 
     func scheduleBackgroundSync() {

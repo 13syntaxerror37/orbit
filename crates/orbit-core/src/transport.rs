@@ -20,6 +20,12 @@ pub trait Transport: Send + Sync {
     fn get(&self, _path: &str) -> Result<Vec<u8>, OrbitError> {
         Err(OrbitError::Network("not supported by this transport".into()))
     }
+    /// Several GETs on one connection (HTTP/1.1 pipelining): over Tor this
+    /// saves a stream setup round trip per request, which is most of the time
+    /// a map tile takes.
+    fn get_many(&self, paths: &[String]) -> Vec<Result<Vec<u8>, OrbitError>> {
+        paths.iter().map(|p| self.get(p)).collect()
+    }
     /// Hint that the app went to background/foreground.
     fn set_active(&self, _active: bool) {}
 }
@@ -50,6 +56,38 @@ impl Transport for MemoryTransport {
 
 pub(crate) fn encode_http_get(host: &str, path: &str) -> Vec<u8> {
     format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").into_bytes()
+}
+
+pub(crate) fn encode_http_gets(host: &str, paths: &[String]) -> Vec<u8> {
+    let mut out = String::new();
+    for (i, path) in paths.iter().enumerate() {
+        let conn = if i + 1 == paths.len() { "close" } else { "keep-alive" };
+        out.push_str(&format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: {conn}\r\n\r\n"));
+    }
+    out.into_bytes()
+}
+
+/// Split pipelined responses (each must carry Content-Length). Responses that
+/// never arrived come back as errors, so callers can retry them one by one.
+pub(crate) fn decode_http_responses(raw: &[u8], n: usize) -> Vec<Result<Vec<u8>, OrbitError>> {
+    let mut out = Vec::with_capacity(n);
+    let mut rest = raw;
+    while out.len() < n {
+        let Some(split) = rest.windows(4).position(|w| w == b"\r\n\r\n") else { break };
+        let Ok(head) = std::str::from_utf8(&rest[..split]) else { break };
+        let len = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok()));
+        let Some(len) = len else { break };
+        let end = split + 4 + len;
+        if end > rest.len() {
+            break;
+        }
+        out.push(decode_http_response(&rest[..end]));
+        rest = &rest[end..];
+    }
+    while out.len() < n {
+        out.push(Err(OrbitError::Network("no response".into())));
+    }
+    out
 }
 
 pub(crate) fn encode_http_request(host: &str, body: &[u8]) -> Vec<u8> {
@@ -110,6 +148,10 @@ impl LoopbackTransport {
 
 impl LoopbackTransport {
     fn roundtrip(&self, request: &[u8]) -> Result<Vec<u8>, OrbitError> {
+        decode_http_response(&self.raw(request)?)
+    }
+
+    fn raw(&self, request: &[u8]) -> Result<Vec<u8>, OrbitError> {
         use std::io::{Read, Write};
         let host = self.host.trim_matches(|c| c == '[' || c == ']');
         let mut s = std::net::TcpStream::connect((host, self.port)).map_err(|e| OrbitError::Network(e.to_string()))?;
@@ -117,7 +159,7 @@ impl LoopbackTransport {
         s.write_all(request).map_err(|e| OrbitError::Network(e.to_string()))?;
         let mut raw = vec![];
         s.read_to_end(&mut raw).map_err(|e| OrbitError::Network(e.to_string()))?;
-        decode_http_response(&raw)
+        Ok(raw)
     }
 }
 
@@ -130,6 +172,13 @@ impl Transport for LoopbackTransport {
 
     fn get(&self, path: &str) -> Result<Vec<u8>, OrbitError> {
         self.roundtrip(&encode_http_get(&self.host, path))
+    }
+
+    fn get_many(&self, paths: &[String]) -> Vec<Result<Vec<u8>, OrbitError>> {
+        match self.raw(&encode_http_gets(&self.host, paths)) {
+            Ok(raw) => decode_http_responses(&raw, paths.len()),
+            Err(e) => paths.iter().map(|_| Err(OrbitError::Network(e.to_string()))).collect(),
+        }
     }
 }
 
@@ -184,7 +233,11 @@ mod tor {
 
     impl TorTransport {
         fn roundtrip(&self, request: &[u8]) -> Result<Vec<u8>, OrbitError> {
-            let raw = self.rt.block_on(async {
+            decode_http_response(&self.raw(request)?)
+        }
+
+        fn raw(&self, request: &[u8]) -> Result<Vec<u8>, OrbitError> {
+            self.rt.block_on(async {
                 let fut = async {
                     let mut stream = self.client.connect((self.host.as_str(), self.port)).await.map_err(|e| OrbitError::Network(e.to_string()))?;
                     stream.write_all(request).await?;
@@ -196,8 +249,7 @@ mod tor {
                 tokio::time::timeout(std::time::Duration::from_secs(90), fut)
                     .await
                     .map_err(|_| OrbitError::Network("timed out".into()))?
-            })?;
-            decode_http_response(&raw)
+            })
         }
     }
 
@@ -210,6 +262,13 @@ mod tor {
 
         fn get(&self, path: &str) -> Result<Vec<u8>, OrbitError> {
             self.roundtrip(&encode_http_get(&self.host, path))
+        }
+
+        fn get_many(&self, paths: &[String]) -> Vec<Result<Vec<u8>, OrbitError>> {
+            match self.raw(&encode_http_gets(&self.host, paths)) {
+                Ok(raw) => decode_http_responses(&raw, paths.len()),
+                Err(e) => paths.iter().map(|_| Err(OrbitError::Network(e.to_string()))).collect(),
+            }
         }
 
         fn set_active(&self, active: bool) {
@@ -230,6 +289,16 @@ mod tests {
         let raw = b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\nabcXX";
         assert_eq!(decode_http_response(raw).unwrap(), b"abc");
         assert!(decode_http_response(b"HTTP/1.1 500 x\r\n\r\n").is_err());
+    }
+
+    #[test]
+    fn pipelined_codec() {
+        let raw = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nabHTTP/1.1 502 Bad\r\ncontent-length: 0\r\n\r\nHTTP/1.1 200 OK\r\ncontent-length: 1\r\n\r\nz";
+        let r = decode_http_responses(raw, 4);
+        assert_eq!(r[0].as_deref().unwrap(), b"ab");
+        assert!(r[1].is_err());
+        assert_eq!(r[2].as_deref().unwrap(), b"z");
+        assert!(r[3].is_err());
     }
 
     #[test]

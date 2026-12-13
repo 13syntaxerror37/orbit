@@ -130,6 +130,9 @@ class MainActivity : ComponentActivity() {
         if (!OrbitApp.isConfigured(this)) return
         CrashGuard.refresh(this)
         io { app.client.setNetworkActive(true); app.events.publish(this, app.client.sync(now())) }
+        // Only while Orbit is open: load the map around you ahead of time
+        // (skipped when already cached, so repeat opens cost nothing).
+        io { ownLastPoint(this)?.let { app.client.prefetchTiles(it.latitude, it.longitude, 16u) } }
     }
 
     override fun onPause() {
