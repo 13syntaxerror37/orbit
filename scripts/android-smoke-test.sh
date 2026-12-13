@@ -279,11 +279,14 @@ x=open('smoke/ui.xml').read()
 def boxes(attr, val):
     return [tuple(map(int,m.groups())) for m in re.finditer(r'%s="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % (attr, re.escape(val)), x)]
 rows=boxes('text', sys.argv[2])
-best=None
+# Nearest one to the right of the name, vertically: on a narrow screen the
+# name sits at the top of a tall card row and doesn't overlap the icon.
+best=None; dist=10**9
 for b in boxes('content-desc', sys.argv[1]):
     for r in rows:
-        if b[1] < r[3] and b[3] > r[1]:
-            best=b
+        d=abs((b[1]+b[3])//2 - (r[1]+r[3])//2)
+        if b[0] >= r[0] and d < dist and d < 150:
+            best, dist = b, d
 print(f"{(best[0]+best[2])//2} {(best[1]+best[3])//2}" if best else "")
 PY
 )

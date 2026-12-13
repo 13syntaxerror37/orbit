@@ -420,9 +420,18 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(if (me) "${m.displayName} (you)" else m.displayName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(status, style = MaterialTheme.typography.bodySmall, color = if (m.sosActive) OrbitColors.Sos else MaterialTheme.colorScheme.onSurfaceVariant)
+                    // Status and battery on one line, so a narrow phone doesn't
+                    // squeeze the name to one letter and wrap the status.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(status, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = if (m.sosActive) OrbitColors.Sos else MaterialTheme.colorScheme.onSurfaceVariant)
+                        m.batteryPct?.let {
+                            val low = it.toInt() <= 20
+                            Text(" · ${it}%", style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                color = if (low) OrbitColors.Sos else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 }
-                m.batteryPct?.let { BatteryChip(it.toInt()) }
                 Spacer(Modifier.width(6.dp))
                 SmallRound(Icons.Filled.DateRange, "Trips", onClick = onTrips)
                 if (!me) {
@@ -445,14 +454,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Composable
-    private fun BatteryChip(pct: Int) {
-        val low = pct <= 20
-        Surface(shape = CircleShape, color = if (low) OrbitColors.Sos.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface) {
-            Text("$pct%", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 12.sp,
-                color = if (low) OrbitColors.Sos else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
 
     /** Crosshair "my location" icon (not in the core icon set). */
     @Composable
