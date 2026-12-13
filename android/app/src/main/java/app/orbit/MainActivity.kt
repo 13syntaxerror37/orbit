@@ -259,42 +259,14 @@ class MainActivity : ComponentActivity() {
         }
         val circle = circles.getOrNull(selected)
         val paused = sharing is SharingState.Paused
-        val scaffold = rememberBottomSheetScaffoldState()
-        // A friend's crash alert opens the member list all the way: at peek
-        // height their card's red panel (timer, Call/Text) sits below the screen.
+        // A friend's open crash alert gives the member list more room, so
+        // their red panel (timer, Call/Text) is fully on screen.
         val myId = remember { app.client.myId() }
-        val alertKey = circle?.members
-            ?.filter { it.id != myId && it.crash != null && it.crash?.phase != CrashPhase.OKAY }
-            ?.joinToString { "${it.id}/${it.crash?.detectedMs}" }
-        LaunchedEffect(alertKey) { if (!alertKey.isNullOrEmpty()) runCatching { scaffold.bottomSheetState.expand() } }
+        val alert = circle?.members?.any { it.id != myId && it.crash != null && it.crash?.phase != CrashPhase.OKAY } == true
+        val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
 
-        BottomSheetScaffold(
-            scaffoldState = scaffold,
-            sheetPeekHeight = 300.dp,
-            sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-            sheetContainerColor = MaterialTheme.colorScheme.surface,
-            sheetShadowElevation = 12.dp,
-            sheetContent = {
-                SheetContent(circle, sos,
-                    onFocus = { focus = it; shownTrip = null },
-                    onTrips = { tripsFor = it; sheet = "trips" },
-                    onCheckIn = { circle?.let { c -> io { app.client.checkIn(c.id, "I'm here"); syncNow() } } },
-                    onPlaces = { sheet = "places" },
-                    onInvite = { sheet = "circles" },
-                    onSos = { io { if (sos) app.client.cancelSos() else app.client.startSos(""); sos = app.client.sosActive(); syncNow() } },
-                )
-            },
-        ) { _ ->
             Box(Modifier.fillMaxSize()) {
                 OrbitMap(circle, focus, shownTrip, me, recenter)
-                // Recenter: zoom back to your blue dot. Sits just above the bottom sheet.
-                Surface(
-                    onClick = { focus = null; shownTrip = null; recenter++ },
-                    enabled = me != null,
-                    shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 316.dp).size(48.dp)
-                        .semantics { contentDescription = if (me != null) "Center on my location" else "Finding your location" },
-                ) { Box(contentAlignment = Alignment.Center) { LocateIcon(if (me != null) Color(0xFF1A73E8) else Color.Gray) } }
                 var tilesBroken by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     while (true) {
@@ -346,8 +318,34 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                // Fixed bottom panel (not draggable) with the recenter button
+                // always just above it, never underneath.
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                    Surface(
+                        onClick = { focus = null; shownTrip = null; recenter++ },
+                        enabled = me != null,
+                        shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp,
+                        modifier = Modifier.padding(end = 16.dp, bottom = 12.dp).size(48.dp)
+                            .semantics { contentDescription = if (me != null) "Center on my location" else "Finding your location" },
+                    ) { Box(contentAlignment = Alignment.Center) { LocateIcon(if (me != null) Color(0xFF1A73E8) else Color.Gray) } }
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                        color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = screenH * (if (alert) 0.62f else 0.42f)),
+                    ) {
+                        Column(Modifier.padding(top = 16.dp)) {
+                            SheetContent(circle, sos,
+                                onFocus = { focus = it; shownTrip = null },
+                                onTrips = { tripsFor = it; sheet = "trips" },
+                                onCheckIn = { circle?.let { c -> io { app.client.checkIn(c.id, "I'm here"); syncNow() } } },
+                                onPlaces = { sheet = "places" },
+                                onInvite = { sheet = "circles" },
+                                onSos = { io { if (sos) app.client.cancelSos() else app.client.startSos(""); sos = app.client.sosActive(); syncNow() } },
+                            )
+                        }
+                    }
+                }
             }
-        }
 
         when (sheet) {
             "circles" -> CirclesSheet(circle) { sheet = null }
