@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var tripsFor: Member?
     @State private var shownTrip: Trip?
     @State private var hasMyLocation = false
+    @State private var locationOff = false
     enum Sheet: String, Identifiable { case circles, places, safety, trips; var id: String { rawValue } }
 
     private var circle: CircleSummary? { model.circles.indices.contains(selected) ? model.circles[selected] : nil }
@@ -73,6 +74,25 @@ struct ContentView: View {
                 bottomCard
             }.ignoresSafeArea(edges: .bottom)
 
+            // Location off for Orbit: one tap to its Settings page.
+            if locationOff {
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Orbit can't use your location").fontWeight(.semibold)
+                            Text("Your circles can't see where you are.").font(.caption).opacity(0.9)
+                        }
+                        Spacer()
+                        Text("Fix in Settings").fontWeight(.bold)
+                    }
+                    .foregroundStyle(.white).padding(.horizontal, 16).padding(.vertical, 12)
+                    .background(RoundedRectangle(cornerRadius: 20).fill(OrbitStyle.sos))
+                }
+                .padding(.horizontal, 16).padding(.top, 64)
+            }
+
             if let t = shownTrip {
                 Button { shownTrip = nil } label: {
                     Text("\(Units.distance(t.distanceM)) trip · tap to close").font(.subheadline.weight(.semibold))
@@ -85,6 +105,7 @@ struct ContentView: View {
             if let i = model.crashIncident { CrashOverlay(incident: i).transition(.opacity).zIndex(10) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .orbitHasMyLocation)) { _ in hasMyLocation = true }
+        .onReceive(NotificationCenter.default.publisher(for: .orbitLocationProblem)) { n in locationOff = (n.object as? Bool) ?? false }
         .onReceive(NotificationCenter.default.publisher(for: .orbitCIOpenTrips)) { n in
             // CI only: select a circle and open someone's trips for a screenshot.
             guard let (circleName, memberName) = n.object as? (String, String) else { return }

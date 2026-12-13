@@ -387,6 +387,20 @@ if [ -n "${ORBIT_ONION:-}" ]; then
   echo "tiles over Tor: $(tiles)"
 fi
 
+# 10. Location not allowed: a "Fix in Settings" banner opens Orbit's settings page.
+adb shell pm revoke app.orbit android.permission.ACCESS_FINE_LOCATION
+adb shell pm revoke app.orbit android.permission.ACCESS_COARSE_LOCATION
+sleep 2
+front
+adb shell input keyevent KEYCODE_BACK   # dismiss the system permission prompt
+sleep 2
+wait_for 30 seen "Fix in Settings" || { adb exec-out screencap -p > smoke/10-no-banner.png; fail "no Fix in Settings banner without location permission"; }
+adb exec-out screencap -p > smoke/10-location-banner.png
+tap "Fix in Settings"; sleep 3
+adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | grep -qi "settings" || fail "banner did not open Settings"
+for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do adb shell pm grant app.orbit android.permission.$p; done
+front
+
 adb logcat -d > smoke/logcat.txt
 # Print any crash of our app straight into the CI log.
 if grep -A40 "FATAL EXCEPTION" smoke/logcat.txt | grep -q "Process: app.orbit"; then

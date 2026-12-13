@@ -44,6 +44,10 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
+        if m === manager {
+            let off = m.authorizationStatus == .denied || m.authorizationStatus == .restricted
+            NotificationCenter.default.post(name: .orbitLocationProblem, object: off)
+        }
         switch m.authorizationStatus {
         case .authorizedWhenInUse:
             guard m === manager else { return }
@@ -176,5 +180,6 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
 }
 
 extension Notification.Name {
+    static let orbitLocationProblem = Notification.Name("orbitLocationProblem")
     static let orbitMyLocation = Notification.Name("orbitMyLocation")
 }

@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity() {
         if (granted[Manifest.permission.ACCESS_FINE_LOCATION] == true || granted[Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
             ContextCompat.startForegroundService(this, Intent(this, LocationService::class.java))
         }
+        locationProblem.value = locationProblem()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -128,11 +129,30 @@ class MainActivity : ComponentActivity() {
         visible = true
         LocationService.onVisibilityChanged?.invoke()
         if (!OrbitApp.isConfigured(this)) return
+        locationProblem.value = locationProblem()
+        if (locationProblem.value != "permission") {
+            ContextCompat.startForegroundService(this, Intent(this, LocationService::class.java))
+        }
         CrashGuard.refresh(this)
         io { app.client.setNetworkActive(true); app.events.publish(this, app.client.sync(now())) }
         // Only while Orbit is open: load the map around you ahead of time
         // (skipped when already cached, so repeat opens cost nothing).
         io { ownLastPoint(this)?.let { app.client.prefetchTiles(it.latitude, it.longitude, 16u) } }
+    }
+
+    private fun locationProblem(): String? {
+        val granted = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            .any { ContextCompat.checkSelfPermission(this, it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (!granted) return "permission"
+        val lm = getSystemService(android.location.LocationManager::class.java) ?: return null
+        return if (androidx.core.location.LocationManagerCompat.isLocationEnabled(lm)) null else "off"
+    }
+
+    private fun openLocationSettings(problem: String) {
+        val i = if (problem == "permission")
+            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null))
+        else Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+        runCatching { startActivity(i) }
     }
 
     override fun onPause() {
@@ -272,6 +292,25 @@ class MainActivity : ComponentActivity() {
                     while (true) {
                         tilesBroken = TorTileProvider.failed >= 4 && TorTileProvider.loaded == 0
                         kotlinx.coroutines.delay(2_000)
+                    }
+                }
+                // Location off: one tap to the right Settings screen. (Some
+                // phones, e.g. with a screen overlay app, block the Allow
+                // buttons in the system prompt; Settings always works.)
+                val problem by locationProblem.collectAsState()
+                problem?.let { p ->
+                    Surface(
+                        onClick = { openLocationSettings(p) },
+                        shape = RoundedCornerShape(20.dp), color = OrbitColors.Sos, shadowElevation = 6.dp,
+                        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp, start = 16.dp, end = 16.dp).fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(if (p == "permission") "Orbit can't use your location" else "Location is turned off", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("Your circles can't see where you are.", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text("Fix in Settings", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
                 if (tilesBroken) {
@@ -755,5 +794,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         @Volatile var visible = false
+        /** null, "permission" (Orbit not allowed) or "off" (phone's location switched off). */
+        val locationProblem = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     }
 }
