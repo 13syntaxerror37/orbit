@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity() {
 
     private fun io(block: suspend () -> Unit) = lifecycleScope.launch(Dispatchers.IO) {
         try { block() } catch (e: Exception) {
-            withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, e.message ?: "Something went wrong", Toast.LENGTH_LONG).show() }
+            if (visible) withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, e.message ?: "Something went wrong", Toast.LENGTH_LONG).show() }
         }
     }
 
