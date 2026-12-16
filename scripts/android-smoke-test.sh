@@ -407,8 +407,26 @@ adb shell pm revoke app.orbit android.permission.ACCESS_FINE_LOCATION
 adb shell pm revoke app.orbit android.permission.ACCESS_COARSE_LOCATION
 sleep 2
 front
-adb shell input keyevent KEYCODE_BACK   # dismiss the system permission prompt
-sleep 2
+# Orbit asks again a few seconds after opening: answer "Don't allow" (never a
+# blind BACK, which closes Orbit when no prompt is showing yet), and keep Orbit
+# in front. Keep watching for a while, since the prompt comes late.
+top() { adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -1; }
+for _ in 1 2 3 4 5 6; do
+  sleep 3
+  if top | grep -q permissioncontroller; then
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null
+    b=$(python3 -c "
+import re
+x=open('smoke/ui.xml').read()
+m=re.search(r'resource-id=\"[^\"]*permission_deny[^\"]*\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"', x)
+print(f'{(int(m[1])+int(m[3]))//2} {(int(m[2])+int(m[4]))//2}' if m else '')")
+    if [ -n "$b" ]; then adb shell input tap $b; else adb shell input keyevent KEYCODE_BACK; fi
+  elif top | grep -q "app.orbit"; then
+    :
+  else
+    front
+  fi
+done
 wait_for 30 seen "Fix in Settings" || { adb exec-out screencap -p > smoke/10-no-banner.png; fail "no Fix in Settings banner without location permission"; }
 adb exec-out screencap -p > smoke/10-location-banner.png
 tap "Fix in Settings"; sleep 3
