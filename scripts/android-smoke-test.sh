@@ -10,7 +10,7 @@ mkdir -p smoke
   --tiles 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' \
   --geocode 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lon}&zoom=18' > smoke/relay.log 2>&1 &
 RELAY=$!
-fail() { echo "SMOKE TEST FAILED: $1"; adb logcat -d > smoke/logcat.txt; kill $RELAY; exit 1; }
+fail() { echo "SMOKE TEST FAILED: $1"; adb logcat -d > smoke/logcat.txt; grep -A25 "FATAL EXCEPTION" smoke/logcat.txt | head -60; kill $RELAY; exit 1; }
 
 # typein <text>: type into the focused field and check it arrived. `input text`
 # can lose characters on a busy emulator (a cold keyboard drops all of them,

@@ -98,6 +98,16 @@ class LocationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Location permission taken away (in Settings, or Android restarting
+        // the service after it was revoked): a location service may not run
+        // then, and trying crashed the app. Stop quietly; the app shows the
+        // "Fix in Settings" banner instead.
+        val allowed = listOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)
+            .any { ContextCompat.checkSelfPermission(this, it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (!allowed) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_PAUSE -> scope.launch { OrbitApp.instance.client.pauseForMinutes(60); syncNow() }
             ACTION_RESUME -> scope.launch { OrbitApp.instance.client.resumeSharing(); syncNow() }
@@ -105,7 +115,14 @@ class LocationService : Service() {
             ACTION_CRASH_HELP -> CrashGuard.needHelp(this)
         }
         CrashGuard.refresh(this)
-        ServiceCompat.startForeground(this, 1, statusNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        try {
+            ServiceCompat.startForeground(this, 1, statusNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        } catch (e: Exception) {
+            // Android refused (e.g. started from the background): don't crash.
+            android.util.Log.w("OrbitLocation", "can't start in the foreground: ${e.message}")
+            stopSelf()
+            return START_NOT_STICKY
+        }
         current = null
         applyPolicy()
         if (intent?.action == null) freshFix()
