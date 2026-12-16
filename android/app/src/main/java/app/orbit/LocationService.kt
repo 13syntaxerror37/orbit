@@ -69,8 +69,7 @@ class LocationService : Service() {
             else -> LocationManager.GPS_PROVIDER
         }
         runCatching {
-            val req = LocationRequestCompat.Builder(0).setQuality(LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY).setDurationMillis(60_000).build()
-            LocationManagerCompat.getCurrentLocation(lm, provider, req, android.os.CancellationSignal(), ContextCompat.getMainExecutor(this)) { loc ->
+            LocationManagerCompat.getCurrentLocation(lm, provider, android.os.CancellationSignal(), ContextCompat.getMainExecutor(this)) { loc: Location? ->
                 loc?.let { onFix(it) }
             }
         }
