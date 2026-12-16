@@ -40,6 +40,7 @@ class LocationService : Service() {
     private lateinit var lm: LocationManager
     private var current: LocationPolicy? = null
     private var motion = MotionState.UNKNOWN
+    private var lastFix: Location? = null
     private val listener = LocationListenerCompat { onFix(it) }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -51,6 +52,28 @@ class LocationService : Service() {
         CrashGuard.onPolicyMayChange = { main.post { applyPolicy() } }
         // The app came on screen or left it: switch between live and battery-saving updates.
         onVisibilityChanged = { main.post { applyPolicy(); if (MainActivity.visible) freshFix() } }
+        hourlyCheck = { main.post { checkMoved() } }
+    }
+
+    /**
+     * Once an hour (LocateWorker, only while online): standing still, the
+     * phone uses no GPS at all, so ask for one cheap Wi-Fi/cell fix to see
+     * whether you've moved. If you haven't, nothing is sent.
+     */
+    @SuppressLint("MissingPermission")
+    private fun checkMoved() {
+        if (current?.accuracy != Accuracy.PASSIVE || MainActivity.visible) return // already tracking
+        val provider = when {
+            Build.VERSION.SDK_INT >= 31 && lm.hasProvider(LocationManager.FUSED_PROVIDER) -> LocationManager.FUSED_PROVIDER
+            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            else -> LocationManager.GPS_PROVIDER
+        }
+        runCatching {
+            val req = LocationRequestCompat.Builder(0).setQuality(LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY).setDurationMillis(60_000).build()
+            LocationManagerCompat.getCurrentLocation(lm, provider, req, android.os.CancellationSignal(), ContextCompat.getMainExecutor(this)) { loc ->
+                loc?.let { onFix(it) }
+            }
+        }
     }
 
     /** Show yourself straight away: the OS's last known fix, then one fresh fix. */
@@ -94,6 +117,7 @@ class LocationService : Service() {
         LocationManagerCompat.removeUpdates(lm, listener)
         CrashGuard.onPolicyMayChange = null
         onVisibilityChanged = null
+        hourlyCheck = null
         scope.cancel()
         super.onDestroy()
     }
@@ -115,12 +139,23 @@ class LocationService : Service() {
     private fun onFix(loc: Location) {
         // The blue dot follows you even while paused: it is only shown to you.
         OrbitApp.instance.events.myLocation.value = loc
-        // Speed-based motion estimate: no Play Services needed.
+        // Speed-based motion estimate: no Play Services needed. Wi-Fi/cell
+        // fixes carry no speed, so work it out from the previous fix.
+        val prev = lastFix
+        lastFix = loc
+        val speed = when {
+            loc.hasSpeed() -> loc.speed
+            prev != null && loc.time > prev.time + 30_000 -> {
+                val d = (loc.distanceTo(prev) - loc.accuracy - prev.accuracy).coerceAtLeast(0f)
+                d / ((loc.time - prev.time) / 1000f)
+            }
+            else -> null
+        }
         motion = when {
-            !loc.hasSpeed() -> MotionState.UNKNOWN
-            loc.speed < 0.5f -> MotionState.STATIONARY
-            loc.speed < 2.5f -> MotionState.WALKING
-            loc.speed < 7f -> MotionState.CYCLING
+            speed == null -> MotionState.UNKNOWN
+            speed < 0.5f -> MotionState.STATIONARY
+            speed < 2.5f -> MotionState.WALKING
+            speed < 7f -> MotionState.CYCLING
             else -> MotionState.DRIVING
         }
         val ctx = deviceContext()
@@ -132,7 +167,8 @@ class LocationService : Service() {
         scope.launch {
             val app = OrbitApp.instance
             val syncNow = runCatching { app.client.onLocation(fix, ctx) }.getOrDefault(false)
-            if (syncNow) runCatching { app.events.publish(this@LocationService, app.client.sync(System.currentTimeMillis().toULong())) }
+            // Offline: keep it queued; it goes out when the connection is back (OrbitApp).
+            if (syncNow && OrbitApp.online(this@LocationService)) runCatching { app.events.publish(this@LocationService, app.client.sync(System.currentTimeMillis().toULong())) }
             else if (MainActivity.visible) app.events.circles.value = app.client.circles() // your own card updates at once
             CrashGuard.refresh(this@LocationService)
             applyPolicy()
@@ -196,6 +232,8 @@ class LocationService : Service() {
     companion object {
         /** Set while the service runs; MainActivity calls it from onResume/onPause. */
         @Volatile var onVisibilityChanged: (() -> Unit)? = null
+        /** Set while the service runs; LocateWorker calls it once an hour. */
+        @Volatile var hourlyCheck: (() -> Unit)? = null
         const val ACTION_PAUSE = "app.orbit.PAUSE"
         const val ACTION_RESUME = "app.orbit.RESUME"
         const val ACTION_CRASH_OK = "app.orbit.CRASH_OK"

@@ -10,6 +10,7 @@ pub mod geo;
 pub mod model;
 pub mod protocol;
 pub mod scheduler;
+mod tiles;
 pub mod transport;
 pub mod trips;
 pub mod wire;

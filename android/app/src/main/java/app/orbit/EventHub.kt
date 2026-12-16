@@ -86,14 +86,32 @@ class EventHub {
         val n = NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle(title).setContentText(text).setContentIntent(openApp(ctx)).setAutoCancel(true).build()
-        ctx.getSystemService(NotificationManager::class.java).notify(e.hashCode(), n)
+        // Repeats from the same person replace their notification instead of stacking up.
+        val id = when (e) {
+            is CircleEvent.RingRequested -> "ring/${e.circleId}/${e.fromMemberId}".hashCode()
+            is CircleEvent.LiveModeRequested -> "live/${e.circleId}/${e.fromMemberId}".hashCode()
+            else -> e.hashCode()
+        }
+        ctx.getSystemService(NotificationManager::class.java).notify(id, n)
     }
 
+    /**
+     * One ringtone at a time: a new ring while one is playing does nothing,
+     * and the sound stops by itself after 20 seconds. (Each ring used to start
+     * another player, so many rings at once could freeze the phone.)
+     */
+    private var ringing: android.media.Ringtone? = null
+    private val ringStop = android.os.Handler(android.os.Looper.getMainLooper())
+
+    @Synchronized
     private fun ring(ctx: Context) {
-        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-        RingtoneManager.getRingtone(ctx, uri)?.apply {
+        if (ringing?.isPlaying == true) return
+        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        ringing = RingtoneManager.getRingtone(ctx.applicationContext, uri)?.apply {
             audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
             play()
         }
+        ringStop.removeCallbacksAndMessages(null)
+        ringStop.postDelayed({ synchronized(this) { ringing?.stop(); ringing = null } }, 20_000)
     }
 }

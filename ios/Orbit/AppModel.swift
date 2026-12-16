@@ -3,6 +3,7 @@ import Foundation
 import Network
 import UserNotifications
 import AudioToolbox
+import SwiftUI
 
 /// Bridges the Rust core (OrbitClient) to SwiftUI. All core calls run off the
 /// main thread.
@@ -44,16 +45,30 @@ final class AppModel: ObservableObject {
     }
 
     private let pathMonitor = NWPathMonitor()
+    nonisolated(unsafe) static var online = true
 
     /// Store-and-send: alerts queued with no signal go out as soon as iOS
     /// reports a working connection again (event-driven, no polling).
     private func watchConnectivity() {
         let c = client
+        // A flaky connection can come and go many times a minute: wait until
+        // it has held for 5 s, and try at most once a minute.
+        let q = DispatchQueue(label: "orbit.net")
+        var pending: DispatchWorkItem?
+        var lastTry = Date.distantPast
         pathMonitor.pathUpdateHandler = { [weak self] path in
-            guard path.status == .satisfied, c.pendingOutgoing() > 0 else { return }
-            Task.detached { await self?.sync() }
+            pending?.cancel()
+            AppModel.online = path.status == .satisfied
+            guard path.status == .satisfied else { return }
+            let item = DispatchWorkItem {
+                lastTry = Date()
+                guard c.pendingOutgoing() > 0 else { return }
+                Task.detached { await self?.sync() }
+            }
+            pending = item
+            q.asyncAfter(deadline: .now() + max(5, 60 - Date().timeIntervalSince(lastTry)), execute: item)
         }
-        pathMonitor.start(queue: DispatchQueue(label: "orbit.net"))
+        pathMonitor.start(queue: q)
     }
 
     /// Relay from setup (or a `-relay` launch argument), else the build default.
@@ -88,6 +103,34 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The current button confirmation shown at the top of the map.
+    @Published var notice: String?
+
+    func showNotice(_ text: String) {
+        withAnimation { notice = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            if self?.notice == text { withAnimation { self?.notice = nil } }
+        }
+    }
+
+    /// For Ring and Live: queue the request (or say how long to wait when the
+    /// button was pressed again too soon), send it, and say whether it went out.
+    func send(asking: String, sent: String, queued: String, wait: @escaping @Sendable (UInt32) -> String,
+              _ f: @escaping @Sendable (OrbitClient) throws -> UInt32) {
+        let c = client
+        Task.detached {
+            do {
+                let w = try f(c)
+                if w > 0 { await MainActor.run { self.showNotice(wait(w)) }; return }
+                await MainActor.run { self.showNotice(asking) }
+                let ok = (try? c.sync(nowMs: AppModel.nowMs())) != nil
+                await MainActor.run { self.refresh(); self.showNotice(ok ? sent : queued) }
+            } catch {
+                await MainActor.run { self.error = "\(error)" }
+            }
+        }
+    }
+
     nonisolated func sync() async {
         let c = self.client
         do {
@@ -109,7 +152,8 @@ final class AppModel: ObservableObject {
         Task.detached { c.setNetworkActive(active: active) }
         location.foreground = active
         if active {
-            crash.refresh(); Task.detached { await self.sync() }
+            crash.refresh()
+            if AppModel.online { Task.detached { await self.sync() } }
             // Only while Orbit is open: load the map around you ahead of time
             // (skipped when already cached, so repeat opens cost nothing).
             DispatchQueue.global(qos: .utility).async {
@@ -156,13 +200,24 @@ final class AppModel: ObservableObject {
             title = "\(name(c, m)) says they're OK"; body = test ? "That was a test crash alert" : "After the crash alert"
         case let .ringRequested(c, m):
             title = "\(name(c, m)) is looking for this phone"; critical = true
-            for _ in 0..<5 { AudioServicesPlayAlertSound(SystemSoundID(1005)) }
+            // One sound at a time, however many rings arrive (the core lets
+            // at most one through every 10 s anyway).
+            if Date().timeIntervalSince(AppModel.lastRing) > 10 {
+                AppModel.lastRing = Date()
+                for i in 0..<5 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 1.5) { AudioServicesPlayAlertSound(SystemSoundID(1005)) } }
+            }
         default: return
         }
         let content = UNMutableNotificationContent()
         content.title = title; content.body = body
         content.sound = critical ? .defaultCritical : .default
         if critical { content.interruptionLevel = .timeSensitive }
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        // Repeats from the same person replace their notification instead of stacking up.
+        var id = UUID().uuidString
+        if case let .ringRequested(c, m) = e { id = "ring/\(c)/\(m)" }
+        if case let .liveModeRequested(c, m, _) = e { id = "live/\(c)/\(m)" }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
+
+    private static var lastRing = Date.distantPast
 }

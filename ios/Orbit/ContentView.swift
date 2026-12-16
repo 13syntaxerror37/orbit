@@ -102,6 +102,21 @@ struct ContentView: View {
                 .foregroundStyle(.primary).padding(.top, 64)
             }
 
+            // What a button just did: a short message that fades by itself.
+            if let n = model.notice {
+                VStack {
+                    Text(n).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 20).fill(Color(red: 0.15, green: 0.2, blue: 0.22)))
+                        .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+                        .padding(.horizontal, 16).padding(.top, locationOff ? 136 : 64)
+                    Spacer()
+                }
+                .transition(.opacity).zIndex(5).allowsHitTesting(false)
+                .accessibilityLabel(n)
+            }
+
             if let i = model.crashIncident { CrashOverlay(incident: i).transition(.opacity).zIndex(10) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .orbitHasMyLocation)) { _ in hasMyLocation = true }
@@ -227,11 +242,22 @@ struct MemberCard: View {
             }
             SmallRound(icon: "calendar", label: "Trips", action: onTrips)
             if member.id != model.myId {
+                let first = member.displayName.split(separator: " ").first.map(String.init) ?? "them"
                 SmallRound(icon: "play.fill", label: "Live") {
-                    model.run { try $0.requestLive(circleId: circle.id, memberId: member.id, nowMs: AppModel.nowMs()) }
+                    model.send(asking: "Asking \(first) for live location…",
+                               sent: "Asked \(first) to share live location for 5 minutes ✓",
+                               queued: "No connection. Your request goes to \(first) when you're back online.",
+                               wait: { "You already asked \(first). Try again in \($0)s." }) {
+                        try $0.requestLive(circleId: circle.id, memberId: member.id, nowMs: AppModel.nowMs())
+                    }
                 }
                 SmallRound(icon: "bell.fill", label: "Ring") {
-                    model.run { try $0.ringMember(circleId: circle.id, memberId: member.id) }
+                    model.send(asking: "Ringing \(first)'s phone…",
+                               sent: "Sent ✓ \(first)'s phone is ringing.",
+                               queued: "No connection. \(first)'s phone rings when you're back online.",
+                               wait: { "You just rang \(first). You can ring again in \($0)s." }) {
+                        try $0.ringMember(circleId: circle.id, memberId: member.id, nowMs: AppModel.nowMs())
+                    }
                 }
             }
         }
@@ -459,6 +485,26 @@ struct OrbitMapView: UIViewRepresentable {
                 centered = true
                 if let c = client { DispatchQueue.global(qos: .utility).async { c.prefetchTiles(lat: me.latitude, lon: me.longitude, zoom: 16) } }
             }
+        }
+
+        /// The map stopped moving: load the tiles around the screen and one
+        /// zoom level in and out, so the next pan or zoom comes from the phone.
+        private var settle: DispatchWorkItem?
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            settle?.cancel()
+            guard let c = client else { return }
+            let r = mapView.region
+            let width = Double(mapView.bounds.width)
+            guard r.span.longitudeDelta > 0, width > 0 else { return }
+            // The tile zoom MapKit draws at for this view (tiles are 256 points).
+            let z = max(0, min(19, Int((log2(360.0 * width / (r.span.longitudeDelta * 256.0))).rounded())))
+            let n = r.center.latitude + r.span.latitudeDelta / 2, s = r.center.latitude - r.span.latitudeDelta / 2
+            let e = r.center.longitude + r.span.longitudeDelta / 2, w = r.center.longitude - r.span.longitudeDelta / 2
+            let item = DispatchWorkItem {
+                DispatchQueue.global(qos: .utility).async { c.prefetchView(zoom: UInt8(z), north: n, south: s, east: e, west: w) }
+            }
+            settle = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: item)
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {

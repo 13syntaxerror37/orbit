@@ -58,6 +58,7 @@ pub(crate) fn encode_http_get(host: &str, path: &str) -> Vec<u8> {
     format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").into_bytes()
 }
 
+#[allow(dead_code)]
 pub(crate) fn encode_http_gets(host: &str, paths: &[String]) -> Vec<u8> {
     let mut out = String::new();
     for (i, path) in paths.iter().enumerate() {
@@ -67,8 +68,33 @@ pub(crate) fn encode_http_gets(host: &str, paths: &[String]) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// Pipelined GETs that keep the connection open afterwards, so the next batch
+/// of map tiles can reuse it without another Tor stream setup.
+pub(crate) fn encode_http_gets_keepalive(host: &str, paths: &[String]) -> Vec<u8> {
+    let mut out = String::new();
+    for path in paths {
+        out.push_str(&format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: keep-alive\r\n\r\n"));
+    }
+    out.into_bytes()
+}
+
+/// The first complete response in `buf`, once all of it has arrived:
+/// (result, bytes it used, whether the server will close the connection).
+pub(crate) fn take_response(buf: &[u8]) -> Option<(Result<Vec<u8>, OrbitError>, usize, bool)> {
+    let split = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = std::str::from_utf8(&buf[..split]).ok()?.to_ascii_lowercase();
+    let len = head.lines().find_map(|l| l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok()))?;
+    let end = split + 4 + len;
+    if buf.len() < end {
+        return None;
+    }
+    let close = head.lines().any(|l| l.starts_with("connection:") && l.contains("close"));
+    Some((decode_http_response(&buf[..end]), end, close))
+}
+
 /// Split pipelined responses (each must carry Content-Length). Responses that
 /// never arrived come back as errors, so callers can retry them one by one.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn decode_http_responses(raw: &[u8], n: usize) -> Vec<Result<Vec<u8>, OrbitError>> {
     let mut out = Vec::with_capacity(n);
     let mut rest = raw;
@@ -134,6 +160,7 @@ pub(crate) fn split_url(url: &str) -> Result<(String, u16), OrbitError> {
 pub struct LoopbackTransport {
     host: String,
     port: u16,
+    idle: Mutex<Vec<std::net::TcpStream>>,
 }
 
 impl LoopbackTransport {
@@ -142,7 +169,7 @@ impl LoopbackTransport {
         if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]" | "10.0.2.2") {
             return Err(OrbitError::Invalid("non-Tor transport is only allowed for local development".into()));
         }
-        Ok(Self { host, port })
+        Ok(Self { host, port, idle: Mutex::new(Vec::new()) })
     }
 }
 
@@ -174,11 +201,53 @@ impl Transport for LoopbackTransport {
         self.roundtrip(&encode_http_get(&self.host, path))
     }
 
+    /// Same keep-alive pipelining as over Tor, so tests exercise it.
     fn get_many(&self, paths: &[String]) -> Vec<Result<Vec<u8>, OrbitError>> {
-        match self.raw(&encode_http_gets(&self.host, paths)) {
-            Ok(raw) => decode_http_responses(&raw, paths.len()),
-            Err(e) => paths.iter().map(|_| Err(OrbitError::Network(e.to_string()))).collect(),
+        use std::io::{Read, Write};
+        let mut out = Vec::with_capacity(paths.len());
+        for fresh in [false, true] {
+            if out.len() == paths.len() {
+                break;
+            }
+            let stream = if fresh {
+                let host = self.host.trim_matches(|c| c == '[' || c == ']');
+                std::net::TcpStream::connect((host, self.port)).ok()
+            } else {
+                self.idle.lock().unwrap().pop()
+            };
+            let Some(mut stream) = stream else { continue };
+            stream.set_read_timeout(Some(std::time::Duration::from_secs(20))).ok();
+            let want = paths.len() - out.len();
+            if stream.write_all(&encode_http_gets_keepalive(&self.host, &paths[out.len()..])).is_err() {
+                continue;
+            }
+            let (mut buf, mut chunk, mut close, mut got) = (Vec::new(), vec![0u8; 32 * 1024], false, 0);
+            while got < want && !close {
+                while let Some((r, used, c)) = take_response(&buf) {
+                    buf.drain(..used);
+                    out.push(r);
+                    got += 1;
+                    close |= c;
+                    if got == want || close {
+                        break;
+                    }
+                }
+                if got == want || close {
+                    break;
+                }
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => close = true,
+                    Ok(k) => buf.extend_from_slice(&chunk[..k]),
+                }
+            }
+            if !close && got == want && buf.is_empty() {
+                self.idle.lock().unwrap().push(stream);
+            }
         }
+        while out.len() < paths.len() {
+            out.push(Err(OrbitError::Network("no response".into())));
+        }
+        out
     }
 }
 
@@ -197,6 +266,58 @@ mod tor {
         client: std::sync::Arc<TorClient<tor_rtcompat::PreferredRuntime>>,
         host: String,
         port: u16,
+        /// Open streams to the relay, kept for reuse by the next tile batch.
+        idle: std::sync::Mutex<Vec<(arti_client::DataStream, std::time::Instant)>>,
+    }
+
+    /// Kept-open streams are dropped after this long unused, and at most this many are kept.
+    const IDLE_FOR: std::time::Duration = std::time::Duration::from_secs(50);
+    const IDLE_MAX: usize = 8;
+
+    /// Send pipelined requests and read up to `n` responses. Returns what
+    /// arrived and whether the stream can be used again.
+    async fn exchange(stream: &mut arti_client::DataStream, req: &[u8], n: usize) -> (Vec<Result<Vec<u8>, OrbitError>>, bool) {
+        let mut out = Vec::with_capacity(n);
+        if stream.write_all(req).await.is_err() || stream.flush().await.is_err() {
+            return (out, false);
+        }
+        let mut buf = Vec::new();
+        let mut chunk = vec![0u8; 32 * 1024];
+        let mut close = false;
+        while out.len() < n && !close {
+            while let Some((r, used, c)) = take_response(&buf) {
+                buf.drain(..used);
+                out.push(r);
+                close |= c;
+                if out.len() == n || close {
+                    break;
+                }
+            }
+            if out.len() == n || close {
+                break;
+            }
+            match stream.read(&mut chunk).await {
+                Ok(0) | Err(_) => close = true,
+                Ok(k) => buf.extend_from_slice(&chunk[..k]),
+            }
+        }
+        let reusable = !close && out.len() == n && buf.is_empty();
+        (out, reusable)
+    }
+
+    impl TorTransport {
+        fn take_idle(&self) -> Option<arti_client::DataStream> {
+            let mut idle = self.idle.lock().unwrap();
+            idle.retain(|(_, t)| t.elapsed() < IDLE_FOR);
+            idle.pop().map(|(s, _)| s)
+        }
+
+        fn put_idle(&self, s: arti_client::DataStream) {
+            let mut idle = self.idle.lock().unwrap();
+            if idle.len() < IDLE_MAX {
+                idle.push((s, std::time::Instant::now()));
+            }
+        }
     }
 
     impl TorTransport {
@@ -227,7 +348,7 @@ mod tor {
                     .create_unbootstrapped()
             })
             .map_err(|e| OrbitError::Network(e.to_string()))?;
-            Ok(Self { rt, client, host, port })
+            Ok(Self { rt, client, host, port, idle: std::sync::Mutex::new(Vec::new()) })
         }
     }
 
@@ -261,17 +382,56 @@ mod tor {
         }
 
         fn get(&self, path: &str) -> Result<Vec<u8>, OrbitError> {
-            self.roundtrip(&encode_http_get(&self.host, path))
+            self.get_many(&[path.to_string()]).pop().unwrap_or_else(|| Err(OrbitError::Network("no response".into())))
         }
 
+        /// Map tiles: pipelined on a kept-open stream when one is idle, so a
+        /// batch costs one round trip through Tor instead of two.
         fn get_many(&self, paths: &[String]) -> Vec<Result<Vec<u8>, OrbitError>> {
-            match self.raw(&encode_http_gets(&self.host, paths)) {
-                Ok(raw) => decode_http_responses(&raw, paths.len()),
-                Err(e) => paths.iter().map(|_| Err(OrbitError::Network(e.to_string()))).collect(),
+            let mut out: Vec<Result<Vec<u8>, OrbitError>> = Vec::with_capacity(paths.len());
+            let fut = async {
+                // At most: one try on an idle stream, then one on a fresh stream.
+                for fresh in [false, true] {
+                    if out.len() == paths.len() {
+                        break;
+                    }
+                    let mut stream = if fresh {
+                        match self.client.connect((self.host.as_str(), self.port)).await {
+                            Ok(s) => s,
+                            Err(e) => {
+                                while out.len() < paths.len() {
+                                    out.push(Err(OrbitError::Network(e.to_string())));
+                                }
+                                break;
+                            }
+                        }
+                    } else {
+                        match self.take_idle() {
+                            Some(s) => s,
+                            None => continue,
+                        }
+                    };
+                    let req = encode_http_gets_keepalive(&self.host, &paths[out.len()..]);
+                    let want = paths.len() - out.len();
+                    let (got, reusable) = exchange(&mut stream, &req, want).await;
+                    out.extend(got);
+                    if reusable {
+                        self.put_idle(stream);
+                    }
+                }
+            };
+            let finished = self.rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(45), fut).await.is_ok() });
+            let why = if finished { "no response" } else { "timed out" };
+            while out.len() < paths.len() {
+                out.push(Err(OrbitError::Network(why.into())));
             }
+            out
         }
 
         fn set_active(&self, active: bool) {
+            if !active {
+                self.idle.lock().unwrap().clear();
+            }
             // Soft dormancy stops background circuit building while the app
             // is idle; it resumes instantly on the next connect.
             let _guard = self.rt.enter();
@@ -299,6 +459,16 @@ mod tests {
         assert!(r[1].is_err());
         assert_eq!(r[2].as_deref().unwrap(), b"z");
         assert!(r[3].is_err());
+    }
+
+    #[test]
+    fn incremental_response() {
+        let one = b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\nabc";
+        assert!(take_response(&one[..20]).is_none());
+        let (r, used, close) = take_response(one).unwrap();
+        assert_eq!((r.unwrap(), used, close), (b"abc".to_vec(), one.len(), false));
+        let closing = b"HTTP/1.1 200 OK\r\nConnection: close\r\ncontent-length: 0\r\n\r\n";
+        assert!(take_response(closing).unwrap().2);
     }
 
     #[test]

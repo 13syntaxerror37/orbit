@@ -170,6 +170,18 @@ class MainActivity : ComponentActivity() {
 
     private fun syncNow() = app.events.publish(this, app.client.sync(now()))
 
+    /** Send what was just queued, then say whether it went out. */
+    private fun sendAndConfirm(sent: String, queued: String) {
+        notice(if (runCatching { syncNow() }.isSuccess) sent else queued)
+    }
+
+    /** A short message at the top of the map that a button did something; it fades after a few seconds. */
+    private fun notice(text: String) {
+        val id = System.nanoTime()
+        noticeText.value = id to text
+        lifecycleScope.launch { kotlinx.coroutines.delay(4000); if (noticeText.value?.first == id) noticeText.value = null }
+    }
+
     // ---------------------------------------------------------------- setup
 
     /** First launch: who you are and which relay your circle uses. */
@@ -313,6 +325,17 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                val shown by noticeText.collectAsState()
+                shown?.let { (_, text) ->
+                    Surface(
+                        shape = RoundedCornerShape(20.dp), color = Color(0xFF263238), shadowElevation = 6.dp,
+                        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding()
+                            .padding(top = if (problem != null) 136.dp else 64.dp, start = 16.dp, end = 16.dp).fillMaxWidth()
+                            .semantics { contentDescription = text },
+                    ) {
+                        Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = Color.White, fontWeight = FontWeight.Medium)
+                    }
+                }
                 if (tilesBroken) {
                     Surface(
                         onClick = { sheet = "safety" },
@@ -376,7 +399,7 @@ class MainActivity : ComponentActivity() {
                             SheetContent(circle, sos,
                                 onFocus = { focus = it; shownTrip = null },
                                 onTrips = { tripsFor = it; sheet = "trips" },
-                                onCheckIn = { circle?.let { c -> io { app.client.checkIn(c.id, "I'm here"); syncNow() } } },
+                                onCheckIn = { circle?.let { c -> io { app.client.checkIn(c.id, "I'm here"); sendAndConfirm("Checked in ✓ Your circle was told you're here.", "No connection. Your check-in goes out when you're back online.") } } },
                                 onPlaces = { sheet = "places" },
                                 onInvite = { sheet = "circles" },
                                 onSos = { io { if (sos) app.client.cancelSos() else app.client.startSos(""); sos = app.client.sosActive(); syncNow() } },
@@ -476,9 +499,24 @@ class MainActivity : ComponentActivity() {
                 SmallRound(Icons.Filled.DateRange, "Trips", onClick = onTrips)
                 if (!me) {
                     Spacer(Modifier.width(6.dp))
-                    SmallRound(Icons.Filled.PlayArrow, "Live") { io { app.client.requestLive(c.id, m.id, now()); syncNow() } }
+                    val first = m.displayName.substringBefore(' ').ifBlank { "them" }
+                    SmallRound(Icons.Filled.PlayArrow, "Live") {
+                        io {
+                            val wait = app.client.requestLive(c.id, m.id, now())
+                            if (wait > 0u) { notice("You already asked $first. Try again in ${wait}s."); return@io }
+                            notice("Asking $first for live location…")
+                            sendAndConfirm("Asked $first to share live location for 5 minutes ✓", "No connection. Your request goes to $first when you're back online.")
+                        }
+                    }
                     Spacer(Modifier.width(6.dp))
-                    SmallRound(Icons.Filled.Notifications, "Ring") { io { app.client.ringMember(c.id, m.id); syncNow() } }
+                    SmallRound(Icons.Filled.Notifications, "Ring") {
+                        io {
+                            val wait = app.client.ringMember(c.id, m.id, now())
+                            if (wait > 0u) { notice("You just rang $first. You can ring again in ${wait}s."); return@io }
+                            notice("Ringing $first's phone…")
+                            sendAndConfirm("Sent ✓ $first's phone is ringing.", "No connection. $first's phone rings when you're back online.")
+                        }
+                    }
                 }
             }
             if (!me) CrashPanel(c, m)
@@ -599,6 +637,19 @@ class MainActivity : ComponentActivity() {
                     val own = ownLastPoint(ctx)
                     controller.setZoom(if (own != null) 15.0 else 3.0)
                     controller.setCenter(own ?: GeoPoint(30.0, 0.0))
+                    // Keep more decoded tiles in memory, so panning back is instant.
+                    tileProvider.ensureCapacity(160)
+                    // When the map stops moving, load the tiles around the screen
+                    // and one zoom level in and out, so the next move is instant.
+                    val settle = Runnable {
+                        val bb = boundingBox
+                        val z = zoomLevelDouble.toInt().coerceIn(0, 19)
+                        io { app.client.prefetchView(z.toUByte(), bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest) }
+                    }
+                    addMapListener(org.osmdroid.events.DelayedMapListener(object : org.osmdroid.events.MapListener {
+                        override fun onScroll(e: org.osmdroid.events.ScrollEvent?): Boolean { removeCallbacks(settle); postDelayed(settle, 50); return false }
+                        override fun onZoom(e: org.osmdroid.events.ZoomEvent?): Boolean { removeCallbacks(settle); postDelayed(settle, 50); return false }
+                    }, 300))
                 }
             },
             update = { map ->
@@ -796,5 +847,7 @@ class MainActivity : ComponentActivity() {
         @Volatile var visible = false
         /** null, "permission" (Orbit not allowed) or "off" (phone's location switched off). */
         val locationProblem = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+        /** The current button confirmation, if any (id, text). */
+        val noticeText = kotlinx.coroutines.flow.MutableStateFlow<Pair<Long, String>?>(null)
     }
 }

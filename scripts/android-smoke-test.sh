@@ -314,7 +314,7 @@ PY
 )
   [ -n "$b" ] || fail "no '$1' next to '$2'"
   adb shell input tap $b
-  sleep 3
+  sleep "${TAPNEAR_SLEEP:-3}"
 }
 tapnear "Trips" "Sam Friend"
 adb exec-out screencap -p > smoke/8c-friend-trips.png
@@ -331,6 +331,21 @@ sleep 6
 adb exec-out screencap -p > smoke/8d-trip-on-map.png
 seen "trip · tap to close" || fail "trip not drawn on the map"
 tap "$(grep -o 'text="[^"]*trip · tap to close"' smoke/ui.xml | head -1 | sed 's/text="//; s/"$//')"
+
+# 8e. Ring: the button says what it did, and pressing it again right away
+#     says to wait instead of sending another ring. The friend gets one.
+reveal "Sam Friend" || fail "friend not listed for ring"
+TAPNEAR_SLEEP=0 tapnear "Ring" "Sam Friend"
+soon() { for _ in $(seq 1 15); do seen "$1" && return 0; sleep 1; done; return 1; }
+soon "phone is ringing\|Ringing Sam" || { adb exec-out screencap -p > smoke/8e-no-ring-notice.png; fail "no confirmation after Ring"; }
+adb exec-out screencap -p > smoke/8e-ring-sent.png
+TAPNEAR_SLEEP=0 tapnear "Ring" "Sam Friend"
+seen "ring again in" || { adb exec-out screencap -p > smoke/8e-no-wait-notice.png; fail "second Ring press didn't say to wait"; }
+TAPNEAR_SLEEP=0 tapnear "Ring" "Sam Friend"
+RINGS=$($FRIEND rings) || fail "friend rings"
+[ "$RINGS" = "1" ] || fail "friend got $RINGS rings from 3 presses, expected 1"
+TAPNEAR_SLEEP=0 tapnear "Live" "Sam Friend"
+soon "live location" || { adb exec-out screencap -p > smoke/8e-no-live-notice.png; fail "no confirmation after Live"; }
 
 # 9. Spoofed GPS: the emulator drives ~2 km north. The friend must see the
 #    new position and an (ongoing) trip, and our own Trips list must show it.

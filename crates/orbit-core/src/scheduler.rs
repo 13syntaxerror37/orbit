@@ -47,13 +47,22 @@ pub struct DeviceContext {
     pub app_in_foreground: bool,
 }
 
+/// How often a phone that stands still checks whether it has moved.
+pub const HOURLY_CHECK_S: u32 = 3600;
+
+/// Movement smaller than this is never sent: GPS wobble while you sit still
+/// (or when you open the app) is not news to your circle.
+const MIN_MOVE_M: f64 = 30.0;
+
 pub fn policy_for(ctx: &DeviceContext) -> LocationPolicy {
     use Accuracy::*;
     if ctx.sos_active {
         return LocationPolicy { accuracy: High, interval_s: 5, distance_filter_m: 0.0, upload_every_s: 5 };
     }
     let mut p = match ctx.motion {
-        MotionState::Stationary => LocationPolicy { accuracy: Passive, interval_s: 900, distance_filter_m: 150.0, upload_every_s: 900 },
+        // Standing still: no GPS at all. The app checks once an hour (a cheap
+        // Wi-Fi/cell fix, only while online) whether you have moved.
+        MotionState::Stationary => LocationPolicy { accuracy: Passive, interval_s: HOURLY_CHECK_S, distance_filter_m: 150.0, upload_every_s: HOURLY_CHECK_S },
         MotionState::Walking => LocationPolicy { accuracy: Balanced, interval_s: 60, distance_filter_m: 40.0, upload_every_s: 180 },
         MotionState::Cycling => LocationPolicy { accuracy: Balanced, interval_s: 30, distance_filter_m: 60.0, upload_every_s: 120 },
         MotionState::Driving => LocationPolicy { accuracy: Balanced, interval_s: 20, distance_filter_m: 150.0, upload_every_s: 120 },
@@ -98,15 +107,17 @@ pub struct UploadGate {
 
 impl UploadGate {
     /// Is this fix materially new compared with what the circle already has?
+    /// Only real movement counts: if you haven't moved, nothing is sent, no
+    /// matter how often the app is opened or how much time has passed. (A
+    /// much sharper fix still goes out once if the last one was very rough.)
     pub fn is_significant(&self, fix: &LocationFix, policy: &LocationPolicy) -> bool {
         match &self.last_sent {
             None => true,
             Some(prev) => {
                 let moved = fix_distance_m(prev, fix);
-                let threshold = (policy.distance_filter_m as f64).max(fix.accuracy_m as f64 * 0.5);
-                let stale = fix.timestamp_ms.saturating_sub(prev.timestamp_ms) > 30 * 60 * 1000;
-                let better = fix.accuracy_m + 20.0 < prev.accuracy_m;
-                moved > threshold || stale || better
+                let threshold = (policy.distance_filter_m as f64).max(fix.accuracy_m as f64).max(MIN_MOVE_M);
+                let rough_before = prev.accuracy_m > 500.0 && fix.accuracy_m * 4.0 < prev.accuracy_m;
+                moved > threshold || rough_before
             }
         }
     }
@@ -151,6 +162,22 @@ mod tests {
         c.app_in_foreground = false;
         c.being_watched = true;
         assert_eq!(policy_for(&c).accuracy, Accuracy::Balanced);
+    }
+
+    fn fix(lat: f64, acc: f32, t: u64) -> LocationFix {
+        LocationFix { lat, lon: 4.9, accuracy_m: acc, speed_mps: None, battery_pct: None, charging: false, timestamp_ms: t }
+    }
+
+    #[test]
+    fn standing_still_sends_nothing_however_long_or_often_the_app_opens() {
+        let mut g = UploadGate::default();
+        let open = policy_for(&DeviceContext { app_in_foreground: true, ..ctx(MotionState::Stationary, 80) });
+        g.mark_sent(Some(fix(52.0, 20.0, 0)), 0);
+        // Hours later, GPS wobbling by ~15 m, sharper than before: nothing new.
+        assert!(!g.is_significant(&fix(52.000_14, 5.0, 6 * 3_600_000), &open));
+        // Actually moved 300 m: sent.
+        assert!(g.is_significant(&fix(52.0027, 20.0, 6 * 3_600_000), &open));
+        assert_eq!(policy_for(&ctx(MotionState::Stationary, 80)).interval_s, 3600);
     }
 
     #[test]

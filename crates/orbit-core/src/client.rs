@@ -106,7 +106,20 @@ pub struct OrbitClient {
     crash: Mutex<CrashDetector>,
     /// False while the app is in the background: tile prefetch stops early.
     foreground: std::sync::atomic::AtomicBool,
+    tiles: crate::tiles::TileBatcher,
+    /// Bumped on every map move: an older look-ahead stops early.
+    view_gen: std::sync::atomic::AtomicU64,
+    /// Anti-spam for "Ring" and "Live": when this phone last sent one to each
+    /// member, and when it last let one from each member through.
+    sent_at: Mutex<std::collections::HashMap<String, Millis>>,
+    heard_at: Mutex<std::collections::HashMap<String, Millis>>,
 }
+
+/// A member can be rung once per 30 s, and asked for live location once per minute.
+const RING_EVERY_MS: Millis = 30_000;
+const LIVE_EVERY_MS: Millis = 60_000;
+/// However many friends ring, this phone rings at most once per 10 s.
+const ANY_RING_EVERY_MS: Millis = 10_000;
 
 /// Constructors usable only from Rust (tests, CLI, the relay demo).
 impl OrbitClient {
@@ -120,6 +133,43 @@ impl OrbitClient {
                 let _ = std::fs::rename(&tmp, &path);
             }
         }
+    }
+
+    /// None (and the time is recorded) if `key` may go now, else seconds to wait.
+    fn cooldown(&self, key: &str, now_ms: Millis, every_ms: Millis) -> Option<u32> {
+        let mut sent = self.sent_at.lock().unwrap();
+        match sent.get(key) {
+            Some(&t) if now_ms < t + every_ms && now_ms >= t => Some(((t + every_ms - now_ms) / 1000).max(1) as u32),
+            _ => {
+                sent.insert(key.to_string(), now_ms);
+                None
+            }
+        }
+    }
+
+    /// Drop ring and live-view requests that come too often, so a friend
+    /// pressing the button again and again (or a backlog after being offline)
+    /// rings this phone once, not twenty times.
+    fn throttle_events(&self, events: Vec<CircleEvent>, now_ms: Millis) -> Vec<CircleEvent> {
+        let mut heard = self.heard_at.lock().unwrap();
+        let mut ok = |key: String, every: Millis| match heard.get(&key) {
+            Some(&t) if now_ms < t + every && now_ms >= t => false,
+            _ => {
+                heard.insert(key, now_ms);
+                true
+            }
+        };
+        events
+            .into_iter()
+            .filter(|e| match e {
+                CircleEvent::RingRequested { circle_id, from_member_id } => {
+                    let from = ok(format!("ring/{circle_id}/{from_member_id}"), RING_EVERY_MS);
+                    from && ok("ring/any".into(), ANY_RING_EVERY_MS)
+                }
+                CircleEvent::LiveModeRequested { circle_id, from_member_id, .. } => ok(format!("live/{circle_id}/{from_member_id}"), LIVE_EVERY_MS),
+                _ => true,
+            })
+            .collect()
     }
 
     fn is_foreground(&self) -> bool {
@@ -188,7 +238,7 @@ impl OrbitClient {
                 ext: Ext::default(),
             }
         };
-        let c = Arc::new(Self { state: Mutex::new(state), transport, dir, storage_key, crash: Mutex::new(CrashDetector::default()), foreground: std::sync::atomic::AtomicBool::new(true) });
+        let c = Arc::new(Self { state: Mutex::new(state), transport, dir, storage_key, crash: Mutex::new(CrashDetector::default()), foreground: std::sync::atomic::AtomicBool::new(true), tiles: Default::default(), view_gen: Default::default(), sent_at: Default::default(), heard_at: Default::default() });
         c.save()?;
         Ok(c)
     }
@@ -477,14 +527,25 @@ impl OrbitClient {
     }
 
     /// Ask a member's phone to play a sound (find a lost phone).
-    pub fn ring_member(&self, circle_id: String, member_id: String) -> Result<(), OrbitError> {
-        self.mutate(|st| queue(st, &circle_id, &CircleMessage::Ring { target_member: member_id }))
+    /// Returns 0 when the ring was queued, or how many seconds to wait: a
+    /// member can be rung once per 30 s, however often the button is pressed.
+    pub fn ring_member(&self, circle_id: String, member_id: String, now_ms: u64) -> Result<u32, OrbitError> {
+        if let Some(wait) = self.cooldown(&format!("ring/{circle_id}/{member_id}"), now_ms, RING_EVERY_MS) {
+            return Ok(wait);
+        }
+        self.mutate(|st| queue(st, &circle_id, &CircleMessage::Ring { target_member: member_id }))?;
+        Ok(0)
     }
 
     /// "I'm looking at the map": ask a member for live updates for up to 5 min.
-    /// Their app shows that someone requested live mode.
-    pub fn request_live(&self, circle_id: String, member_id: String, now_ms: u64) -> Result<(), OrbitError> {
-        self.mutate(|st| queue(st, &circle_id, &CircleMessage::Watching { target_member: member_id, until_ms: now_ms + 5 * 60_000 }))
+    /// Their app shows that someone requested live mode. Returns 0 when sent,
+    /// or the seconds to wait (once per minute per member).
+    pub fn request_live(&self, circle_id: String, member_id: String, now_ms: u64) -> Result<u32, OrbitError> {
+        if let Some(wait) = self.cooldown(&format!("live/{circle_id}/{member_id}"), now_ms, LIVE_EVERY_MS) {
+            return Ok(wait);
+        }
+        self.mutate(|st| queue(st, &circle_id, &CircleMessage::Watching { target_member: member_id, until_ms: now_ms + 5 * 60_000 }))?;
+        Ok(0)
     }
 
     // ------------------------------------------------------------ crash alerts
@@ -727,9 +788,88 @@ impl OrbitClient {
         if let Ok(b) = std::fs::read(&path) {
             return Ok(b);
         }
-        let bytes = self.transport.get(&format!("{}/{z}/{x}/{y}", crate::wire::TILE_PATH))?;
+        let bytes = self.tiles.fetch(self.transport.as_ref(), format!("{}/{z}/{x}/{y}", crate::wire::TILE_PATH))?;
         self.store_tile(z, x, y, &bytes);
         Ok(bytes)
+    }
+
+    /// A tile from the phone's cache only, never the network. The map uses it
+    /// to show a blurry zoomed-up parent tile at once while the sharp one loads,
+    /// and when there is no connection.
+    pub fn cached_map_tile(&self, z: u8, x: u32, y: u32) -> Option<Vec<u8>> {
+        if z > 19 || x >= 1u32 << z || y >= 1u32 << z {
+            return None;
+        }
+        std::fs::read(self.tile_path(z, x, y)).ok()
+    }
+
+    /// The map stopped moving: load what the next pan or zoom will need, so it
+    /// comes from the phone instead of the network. One tile beyond each edge
+    /// of the screen, the level above (zoom out), and the middle of the level
+    /// below (zoom in). At most about 100 small tiles, only while the app is on
+    /// screen, and abandoned as soon as the map moves again.
+    pub fn prefetch_view(&self, zoom: u8, north: f64, south: f64, east: f64, west: f64) {
+        use std::sync::atomic::Ordering;
+        let gen = self.view_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let zoom = zoom.min(19);
+        let mut want: Vec<(u8, u32, u32)> = vec![];
+        let mut add = |z: u8, x0: i64, y0: i64, x1: i64, y1: i64| {
+            let n = 1i64 << z;
+            for y in y0.max(0)..=y1.min(n - 1) {
+                for x in x0.max(0)..=x1.min(n - 1) {
+                    if !want.contains(&(z, x as u32, y as u32)) {
+                        want.push((z, x as u32, y as u32));
+                    }
+                }
+            }
+        };
+        let rect = |z: u8| {
+            let (x0, y0) = crate::geo::tile_xy(north, west, z);
+            let (x1, y1) = crate::geo::tile_xy(south, east, z);
+            (x0 as i64, y0 as i64, x1 as i64, y1 as i64)
+        };
+        let (x0, y0, x1, y1) = rect(zoom);
+        if (x1 - x0 + 1) * (y1 - y0 + 1) > 80 {
+            return; // a huge or odd view: nothing sensible to preload
+        }
+        add(zoom, x0 - 1, y0 - 1, x1 + 1, y1 + 1);
+        if zoom > 0 {
+            let (a, b, c, d) = rect(zoom - 1);
+            add(zoom - 1, a - 1, b - 1, c + 1, d + 1);
+        }
+        if zoom < 19 {
+            let (a, b, c, d) = rect(zoom + 1);
+            let (qw, qh) = ((c - a) / 4, (d - b) / 4);
+            add(zoom + 1, a + qw, b + qh, c - qw, d - qh);
+        }
+        want.truncate(120);
+        let todo: Vec<_> = want.into_iter().filter(|(z, x, y)| !self.tile_path(*z, *x, *y).exists()).collect();
+        if todo.is_empty() {
+            return;
+        }
+        // Two streams, small batches, checking between batches whether the map
+        // has moved on. Tiles the screen asks for meanwhile use the other streams.
+        let next = std::sync::Mutex::new(todo.chunks(12).collect::<Vec<_>>().into_iter());
+        std::thread::scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| loop {
+                    if self.view_gen.load(Ordering::SeqCst) != gen || !self.is_foreground() {
+                        return;
+                    }
+                    let Some(chunk) = next.lock().unwrap().next() else { return };
+                    let paths: Vec<String> = chunk.iter().map(|(z, x, y)| format!("{}/{z}/{x}/{y}", crate::wire::TILE_PATH)).collect();
+                    let results = self.transport.get_many(&paths);
+                    if results.iter().all(|r| r.is_err()) {
+                        return; // relay unreachable: try again on the next move
+                    }
+                    for ((z, x, y), r) in chunk.iter().zip(results) {
+                        if let Ok(bytes) = r {
+                            self.store_tile(*z, *x, *y, &bytes);
+                        }
+                    }
+                });
+            }
+        });
     }
 
     /// Warm the tile cache around a point, so the map opens instantly: a
@@ -803,7 +943,7 @@ impl OrbitClient {
             }
             events.extend(self.sync_once(now_ms)?);
         }
-        Ok(events)
+        Ok(self.throttle_events(events, now_ms))
     }
 
     fn sync_once(&self, now_ms: u64) -> Result<Vec<CircleEvent>, OrbitError> {

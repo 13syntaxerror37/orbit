@@ -67,12 +67,19 @@ fn family_circle_end_to_end() {
     let ev = carol.sync(t0 + 131_000).unwrap();
     assert!(ev.iter().any(|e| matches!(e, CircleEvent::Sos { note, .. } if note == "help")));
 
-    // Ring a lost phone and check-in.
-    alice.ring_member(circle.clone(), carol.my_id()).unwrap();
+    // Ring a lost phone and check-in. Pressing Ring again and again sends one ring.
+    assert_eq!(alice.ring_member(circle.clone(), carol.my_id(), t0 + 139_000).unwrap(), 0);
+    for i in 1..20u64 {
+        assert!(alice.ring_member(circle.clone(), carol.my_id(), t0 + 139_000 + i * 100).unwrap() > 0, "spam press {i} must wait");
+    }
+    // Even if a modified app sent many, Carol's phone rings once.
+    bob.ring_member(circle.clone(), carol.my_id(), t0 + 139_000).unwrap();
     alice.check_in(circle.clone(), "Home safe".into()).unwrap();
     alice.sync(t0 + 140_000).unwrap();
+    bob.sync(t0 + 140_000).unwrap();
     let ev = carol.sync(t0 + 141_000).unwrap();
-    assert!(ev.iter().any(|e| matches!(e, CircleEvent::RingRequested { .. })));
+    assert_eq!(ev.iter().filter(|e| matches!(e, CircleEvent::RingRequested { .. })).count(), 1, "one ring at a time");
+    assert_eq!(alice.ring_member(circle.clone(), carol.my_id(), t0 + 170_000).unwrap(), 0, "allowed again after 30 s");
     assert!(ev.iter().any(|e| matches!(e, CircleEvent::CheckIn { message, .. } if message == "Home safe")));
     let ev = bob.sync(t0 + 141_000).unwrap();
     assert!(!ev.iter().any(|e| matches!(e, CircleEvent::RingRequested { .. })), "ring targets only Carol");

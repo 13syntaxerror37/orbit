@@ -98,6 +98,11 @@ fn main() {
         "sync" => {
             c.sync(now()).unwrap();
         }
+        "rings" => {
+            // How many "ring this phone" requests arrived.
+            let ev = c.sync(now()).unwrap();
+            println!("{}", ev.iter().filter(|e| matches!(e, orbit_core::CircleEvent::RingRequested { .. })).count());
+        }
         "status" => {
             c.sync(now()).unwrap();
             let circles: Vec<serde_json::Value> = c

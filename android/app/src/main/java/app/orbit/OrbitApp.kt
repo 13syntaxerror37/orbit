@@ -7,7 +7,9 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import java.security.KeyStore
@@ -43,9 +45,17 @@ class OrbitApp : Application() {
         watchConnectivity()
         // Background fetch when nothing is moving. 15 min is the OS minimum and
         // WorkManager batches it with other apps' work (cheap on battery).
+        // Both only run while online: with no connection they wait, and run
+        // once when it's back, instead of retrying again and again.
+        val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-            "orbit-sync", ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).build(),
+            "orbit-sync", ExistingPeriodicWorkPolicy.UPDATE,
+            PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).setConstraints(online).build(),
+        )
+        // Once an hour: have you moved? (Standing still uses no GPS otherwise.)
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            "orbit-locate", ExistingPeriodicWorkPolicy.UPDATE,
+            PeriodicWorkRequestBuilder<LocateWorker>(1, TimeUnit.HOURS).setConstraints(online).build(),
         )
     }
 
@@ -57,11 +67,28 @@ class OrbitApp : Application() {
     private fun watchConnectivity() {
         val cm = getSystemService(android.net.ConnectivityManager::class.java)
         cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: android.net.Network) { flushIfPending() }
+            override fun onAvailable(network: android.net.Network) { flushSoon() }
             override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
-                if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) flushIfPending()
+                if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) flushSoon()
             }
+            override fun onLost(network: android.net.Network) { netHandler.removeCallbacks(flushRunnable) }
         })
+    }
+
+    /**
+     * A flaky connection can come and go many times a minute, and the OS also
+     * reports signal changes. Wait until the connection has held for 5 s, and
+     * try at most once a minute, so that never turns into a stream of attempts.
+     * (An SOS or crash alert sends at once from where it happens, not from here.)
+     */
+    private val netHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val flushRunnable = Runnable { lastFlushTry = android.os.SystemClock.elapsedRealtime(); flushIfPending() }
+    @Volatile private var lastFlushTry = 0L
+
+    private fun flushSoon() {
+        netHandler.removeCallbacks(flushRunnable)
+        val sinceLast = android.os.SystemClock.elapsedRealtime() - lastFlushTry
+        netHandler.postDelayed(flushRunnable, maxOf(5_000L, 60_000L - sinceLast))
     }
 
     private val flushing = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -99,6 +126,13 @@ class OrbitApp : Application() {
             val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
             ctx.startActivity(android.content.Intent.makeRestartActivityTask(launch.component))
             Runtime.getRuntime().exit(0)
+        }
+
+        /** True when the phone has a working internet connection right now. */
+        fun online(ctx: Context): Boolean {
+            val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+            return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         }
 
         fun relayAddress(ctx: Context): String =
