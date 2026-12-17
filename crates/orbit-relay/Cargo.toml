@@ -13,3 +13,7 @@ postcard.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# Map tiles are re-encoded as WebP for clients that ask (about half the bytes
+# of OSM's PNGs), which is most of the time a tile takes over Tor.
+image = { version = "0.25", default-features = false, features = ["png"] }
+webp = { version = "0.3", default-features = false }

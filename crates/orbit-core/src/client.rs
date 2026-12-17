@@ -180,7 +180,7 @@ impl OrbitClient {
         self.dir.join("tiles").join(format!("{z}")).join(format!("{x}_{y}.png"))
     }
 
-    /// Keep the on-phone tile cache bounded (about 60 MB): drop the oldest half when full.
+    /// Keep the on-phone tile cache bounded: when full, drop the half used least recently.
     fn trim_tile_cache(&self, max_files: usize) {
         let mut files = vec![];
         if let Ok(zs) = std::fs::read_dir(self.dir.join("tiles")) {
@@ -786,9 +786,10 @@ impl OrbitClient {
         }
         let path = self.tile_path(z, x, y);
         if let Ok(b) = std::fs::read(&path) {
+            touch(&path);
             return Ok(b);
         }
-        let bytes = self.tiles.fetch(self.transport.as_ref(), format!("{}/{z}/{x}/{y}", crate::wire::TILE_PATH))?;
+        let bytes = self.tiles.fetch(self.transport.as_ref(), tile_url(z, x, y))?;
         self.store_tile(z, x, y, &bytes);
         Ok(bytes)
     }
@@ -805,7 +806,10 @@ impl OrbitClient {
         if z > 19 || x >= 1u32 << z || y >= 1u32 << z {
             return None;
         }
-        std::fs::read(self.tile_path(z, x, y)).ok()
+        let path = self.tile_path(z, x, y);
+        let b = std::fs::read(&path).ok()?;
+        touch(&path);
+        Some(b)
     }
 
     /// The map stopped moving: load what the next pan or zoom will need, so it
@@ -852,6 +856,11 @@ impl OrbitClient {
         if todo.is_empty() {
             return;
         }
+        // Tiles on screen first: start once the map has what it needs.
+        self.tiles.wait_until_idle(std::time::Duration::from_secs(20));
+        if self.view_gen.load(std::sync::atomic::Ordering::SeqCst) != gen {
+            return; // the map moved meanwhile; a newer look-ahead takes over
+        }
         // Two streams, small batches, checking between batches whether the map
         // has moved on. Tiles the screen asks for meanwhile use the other streams.
         let next = std::sync::Mutex::new(todo.chunks(12).collect::<Vec<_>>().into_iter());
@@ -862,7 +871,7 @@ impl OrbitClient {
                         return;
                     }
                     let Some(chunk) = next.lock().unwrap().next() else { return };
-                    let paths: Vec<String> = chunk.iter().map(|(z, x, y)| format!("{}/{z}/{x}/{y}", crate::wire::TILE_PATH)).collect();
+                    let paths: Vec<String> = chunk.iter().map(|(z, x, y)| tile_url(*z, *x, *y)).collect();
                     let results = self.transport.get_many(&paths);
                     if results.iter().all(|r| r.is_err()) {
                         return; // relay unreachable: try again on the next move
@@ -898,11 +907,15 @@ impl OrbitClient {
         }
         let todo: Vec<_> = want.into_iter().filter(|(z, x, y)| !self.tile_path(*z, *x, *y).exists()).collect();
         if !todo.is_empty() {
+            // Tiles on screen first: a cold start shares the new Tor circuit
+            // with nothing else until the map is drawn.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            self.tiles.wait_until_idle(std::time::Duration::from_secs(20));
             // Up to 4 streams in parallel, each carrying a share of the tiles.
             std::thread::scope(|s| {
                 for chunk in todo.chunks(todo.len().div_ceil(4)) {
                     s.spawn(move || {
-                        let paths: Vec<String> = chunk.iter().map(|(z, x, y)| format!("{}/{z}/{x}/{y}", crate::wire::TILE_PATH)).collect();
+                        let paths: Vec<String> = chunk.iter().map(|(z, x, y)| tile_url(*z, *x, *y)).collect();
                         let results = self.transport.get_many(&paths);
                         // Relay unreachable (every tile failed): give up until the
                         // next open instead of retrying each tile alone, which
@@ -1330,7 +1343,26 @@ fn load(path: &std::path::Path, key: &[u8; 32]) -> Result<State, OrbitError> {
     Ok(st)
 }
 
-const TILE_CACHE_MAX_FILES: usize = 4000;
+/// Ask for WebP: the relay re-encodes OSM's PNGs at about half the size (an
+/// older relay ignores the flag and sends PNG; both decode the same way).
+fn tile_url(z: u8, x: u32, y: u32) -> String {
+    format!("{}/{z}/{x}/{y}?f=webp", crate::wire::TILE_PATH)
+}
+
+/// About 8000 tiles (roughly 200 MB): the places you go stay on the phone.
+const TILE_CACHE_MAX_FILES: usize = 8000;
+
+/// Mark a tile as just used, so trimming the cache drops the least recently
+/// used tiles (places you haven't looked at in a while), never your home area.
+/// At most once a day per tile, so drawing the map doesn't keep writing.
+fn touch(path: &std::path::Path) {
+    if let Ok(f) = std::fs::File::options().write(true).open(path) {
+        let old = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if old.is_none_or(|d| d > std::time::Duration::from_secs(86_400)) {
+            let _ = f.set_modified(std::time::SystemTime::now());
+        }
+    }
+}
 
 /// Your own entry in a new circle, already showing your last known position.
 fn own_member(st: &State) -> MemberState {
