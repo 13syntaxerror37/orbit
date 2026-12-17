@@ -172,15 +172,20 @@ PY
   sleep 2
 }
 seen() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null; grep -q "$1" smoke/ui.xml; }
-tapdesc "Safety"
+tapdesc "Settings"
 adb exec-out screencap -p > smoke/4a-safety.png
-seen "Crash detection" || fail "safety sheet not shown"
+seen "Crash detection" || fail "settings page not shown"
+read -r W H < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')
+for _ in 1 2 3; do seen "Your phone number" && break; adb shell input swipe $((W / 2)) $((H * 80 / 100)) $((W / 2)) $((H * 45 / 100)) 300; sleep 1; done
+tap "Your phone number"
 tap "Phone number"
 typein "+14155550100"
 adb shell input keyevent KEYCODE_BACK
 sleep 1
 tap "Save phone number"
 sleep 2
+read -r W H < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')
+for _ in 1 2 3; do seen "Test crash alert" && break; adb shell input swipe $((W / 2)) $((H * 80 / 100)) $((W / 2)) $((H * 45 / 100)) 300; sleep 1; done
 tap "Test crash alert"
 sleep 3
 adb exec-out screencap -p > smoke/4b-are-you-ok.png
@@ -206,23 +211,33 @@ wait_for() { # wait_for <seconds> <command...>: retry every 10 s
 }
 has_tiles() { [ "$(tiles)" -gt 0 ] 2>/dev/null; }
 front() { timeout 60 adb shell am start -W -n app.orbit/.MainActivity >/dev/null; sleep 3; }
-# Open the Safety sheet. A tap can be lost while another sheet is closing.
+# Open Settings. A tap can be lost while another sheet is closing.
 open_safety() {
   front
   read -r W H < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')
   # A friend's crash alert (step 8) pulls the member list up over the top bar;
-  # drag it back down so the Safety button can be tapped.
+  # drag it back down so the Settings button can be tapped.
   for _ in 1 2 3; do
-    tapdesc "Safety"
+    tapdesc "Settings"
     seen "Crash detection" && return 0
     adb shell input swipe $((W / 2)) $((H * 12 / 100)) $((W / 2)) $((H * 90 / 100)) 400; sleep 2
   done
-  seen "Crash detection" || fail "safety sheet did not open"
+  seen "Crash detection" || fail "settings page did not open"
 }
-# Switch relay through Safety > Relay server, the way a person would.
-use_relay() {
+# Settings > Privacy & data (tapped by its subtitle: the "&" is escaped in the dump).
+open_privacy() {
   open_safety
-  for _ in 1 2 3 4; do adb shell input swipe $((W / 2)) $((H * 85 / 100)) $((W / 2)) $((H * 25 / 100)) 300; sleep 1; done
+  for _ in 1 2 3 4; do
+    seen "Location history, relay server, app version" && break
+    adb shell input swipe $((W / 2)) $((H * 85 / 100)) $((W / 2)) $((H * 25 / 100)) 300; sleep 1
+  done
+  tap "Location history, relay server, app version"
+  seen "Keep my history for" || fail "privacy page did not open"
+}
+# Switch relay through Settings > Privacy & data > Relay server > Change, the way a person would.
+use_relay() {
+  open_privacy
+  tap "Change"
   adb exec-out screencap -p > smoke/relay-field.png
   tap "Relay address"
   adb shell input keyevent KEYCODE_MOVE_END
@@ -260,7 +275,7 @@ adb exec-out screencap -p > smoke/5b-recenter.png
 FRIEND="./target/debug/examples/friend smoke/friend http://127.0.0.1:$RP"
 INV=$($FRIEND create "Road trip" "+14155550111") || fail "friend could not create a circle"
 front
-tap "Invite"
+tapdesc "Circles"
 tap "New circle name, or paste an invite"
 typein "$INV"
 adb shell input keyevent KEYCODE_BACK
@@ -394,11 +409,27 @@ print(f"{(int(m[1])+int(m[3]))//2} {(int(m[2])+int(m[4]))//2}" if m else "")
 PY
 )
   [ -n "$b" ] && adb shell input tap $b && sleep 3; }
+softdesc() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null
+  b=$(python3 - "$1" <<'PY'
+import re,sys
+x=open('smoke/ui.xml').read()
+m=re.search(r'content-desc="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(sys.argv[1]), x)
+print(f"{(int(m[1])+int(m[3]))//2} {(int(m[2])+int(m[4]))//2}" if m else "")
+PY
+)
+  [ -n "$b" ] && adb shell input tap $b && sleep 3; }
 design_shots() { # $1 = light|dark
   front; sleep 2
   adb exec-out screencap -p > smoke/d-$1-1-map.png
   softtap "Places" && { adb exec-out screencap -p > smoke/d-$1-2-places.png; adb shell input keyevent KEYCODE_BACK; sleep 2; }
-  softtap "Invite" && { adb exec-out screencap -p > smoke/d-$1-8-invite.png; adb shell input keyevent KEYCODE_BACK; sleep 2; }
+  softtap "Invite" && { sleep 3; adb exec-out screencap -p > smoke/d-$1-8-invite.png; adb shell input keyevent KEYCODE_BACK; sleep 2; }
+  softdesc "Circles" && { adb exec-out screencap -p > smoke/d-$1-11-circles.png; adb shell input keyevent KEYCODE_BACK; sleep 2; }
+  if softdesc "Settings"; then
+    adb exec-out screencap -p > smoke/d-$1-17-settings.png
+    softtap "Location history, relay server, app version" && { adb exec-out screencap -p > smoke/d-$1-18-privacy.png; adb shell input keyevent KEYCODE_BACK; sleep 2; }
+    softtap "For 15 min, 1 hour or until tomorrow" && { adb exec-out screencap -p > smoke/d-$1-07-pause.png; adb shell input keyevent KEYCODE_BACK; sleep 2; }
+    adb shell input keyevent KEYCODE_BACK; sleep 2
+  fi
   reveal "Smoke Test (you)" >/dev/null 2>&1 && TAPNEAR_SLEEP=4 tapnear "Trips" "Smoke Test (you)" && { adb exec-out screencap -p > smoke/d-$1-5-trips.png; adb shell input keyevent KEYCODE_BACK; sleep 2; }
   return 0
 }
@@ -406,13 +437,13 @@ design_shots light
 adb shell cmd uimode night yes; sleep 5
 design_shots dark
 adb shell cmd uimode night no; sleep 5
-# The Appearance setting: Dark from the Safety sheet, then back to System.
-front; tapdesc "Safety"; sleep 2
+# The Appearance setting: Dark from Settings, then back to System.
+front; tapdesc "Settings"; sleep 2
 if softtap "Dark"; then
   sleep 2; adb exec-out screencap -p > smoke/d-setting-dark.png
   adb shell input keyevent KEYCODE_BACK; sleep 2
   adb exec-out screencap -p > smoke/d-setting-dark-map.png
-  tapdesc "Safety"; sleep 2; softtap "System"
+  tapdesc "Settings"; sleep 2; softtap "System"
 fi
 adb shell input keyevent KEYCODE_BACK; sleep 2
 
@@ -426,7 +457,7 @@ if [ -n "$NEXT" ]; then
   python3 -m http.server 8099 --bind 0.0.0.0 --directory smoke/updates > smoke/updates.log 2>&1 &
   UPDATES=$!
   adb shell appops set app.orbit REQUEST_INSTALL_PACKAGES allow
-  open_safety
+  open_privacy
   for _ in 1 2 3 4 5 6; do
     seen "Check for updates" && break
     adb shell input swipe $((W / 2)) $((H * 80 / 100)) $((W / 2)) $((H * 50 / 100)) 400; sleep 1

@@ -53,23 +53,30 @@ fun UpdateBanner(modifier: Modifier) {
     }
 }
 
-/** In the Safety sheet: which version this is, and a button to look for a newer one. */
+/** In Privacy & data (spec: grouped list row): version, status, and Check for updates / Update now. */
 @Composable
-fun UpdateSection() {
+fun UpdateRow() {
     val ctx = LocalContext.current
     val state by Updater.state.collectAsState()
     val s = state
-    Text("App version ${BuildConfig.VERSION_NAME}", style = OrbitType.rowTitle, color = Orbit.c.ink)
-    if (!Updater.supported(ctx)) {
-        Text("This is a development build, so it can't update itself.",
-            style = OrbitType.caption, color = Orbit.c.ink3)
-        return
-    }
-    Text(describe(s) ?: "Orbit looks for updates over Tor when you open it, and installs one only when you tap Update.",
-        style = OrbitType.caption, color = Orbit.c.ink3)
+    val supported = Updater.supported(ctx)
     val info = (s as? Updater.State.Available)?.info ?: (s as? Updater.State.Failed)?.info
-    SecondaryButton(
-        onClick = { if (info != null) Updater.update(ctx, info) else Updater.check(ctx) },
-        enabled = s !is Updater.State.Checking && s !is Updater.State.Downloading && s !is Updater.State.Installing,
-    ) { Text(if (info != null) "Update now" else "Check for updates") }
+    val busy = s is Updater.State.Checking || s is Updater.State.Downloading || s is Updater.State.Installing
+    GroupRow(
+        "App version ${BuildConfig.VERSION_NAME}",
+        if (!supported) "This is a development build, so it can't update itself."
+        else describe(s) ?: "Orbit looks for updates over Tor when you open it, and installs one only when you tap Update.",
+        icon = OrbitIcons.Download,
+    )
+    if (supported) {
+        Hairline()
+        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+            if (info != null) PillButton("Update now", enabled = !busy) { Updater.update(ctx, info) }
+            else SecondaryButton(onClick = { Updater.check(ctx) }, enabled = !busy) { Text("Check for updates") }
+        }
+        if (s is Updater.State.Downloading) {
+            LinearProgressIndicator(progress = { s.percent / 100f }, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                color = Orbit.c.accent, trackColor = Orbit.c.screen)
+        }
+    }
 }

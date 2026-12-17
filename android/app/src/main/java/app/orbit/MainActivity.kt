@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -226,7 +227,7 @@ class MainActivity : ComponentActivity() {
                     "Share your location privately with the people you choose. End-to-end encrypted and routed through Tor. You'll always see when you're sharing, and you can pause any time.",
                 )
                 Spacer(Modifier.height(12.dp))
-                RoundedField(name, { name = it }, "Your name")
+                LabeledField(name, { name = it }, "Your name", "Alex")
                 if (!editRelay) {
                     Surface(shape = RoundedCornerShape(15.dp), color = Orbit.c.screen2, modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -241,7 +242,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                if (editRelay) RoundedField(relay, { relay = it }, "Relay address (http://…onion)")
+                if (editRelay) LabeledField(relay, { relay = it }, "Relay address (http://…onion)", isError = relay.length > "http://".length && cleanRelay == null)
                 if (relay.length > "http://".length && cleanRelay == null) {
                     Text(
                         "That doesn't look like a relay address yet. It should end in .onion",
@@ -261,16 +262,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Composable
-    private fun RoundedField(value: String, onChange: (String) -> Unit, label: String) = OrbitField(value, onChange, label)
-
     // ---------------------------------------------------------------- main
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun OrbitScreen() {
         val circles by app.events.circles.collectAsState()
-        var selected by remember { mutableIntStateOf(0) }
+        // Saveable: switching light/dark recreates the screen and must keep your circle.
+        var selected by rememberSaveable { mutableIntStateOf(0) }
+        // Full-screen pages over the map: settings, privacy, circles, invite, pause.
+        var page by rememberSaveable { mutableStateOf<String?>(null) }
+        var pageBack by rememberSaveable { mutableStateOf<String?>(null) }
+        fun open(p: String?, back: String? = null) { pageBack = back; page = p }
+        var sosHidden by rememberSaveable { mutableStateOf(false) }
+        val prefs = remember { getSharedPreferences("orbit", MODE_PRIVATE) }
         var sharing by remember { mutableStateOf<SharingState>(SharingState.Sharing) }
         var sos by remember { mutableStateOf(false) }
         var sheet by remember { mutableStateOf<String?>(null) }
@@ -301,6 +306,9 @@ class MainActivity : ComponentActivity() {
         val myId = remember { app.client.myId() }
         val alert = circle?.members?.any { it.id != myId && it.crash != null && it.crash?.phase != CrashPhase.OKAY } == true
         val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+        // Banners and cards start under the top bar, and under the circle chips when there are several circles.
+        val topPad = if (circles.size > 1) 112.dp else 64.dp
+        val problemNow by locationProblem.collectAsState()
 
             Box(Modifier.fillMaxSize()) {
                 OrbitMap(circle, focus, shownTrip, me, recenter)
@@ -315,11 +323,14 @@ class MainActivity : ComponentActivity() {
                 // phones, e.g. with a screen overlay app, block the Allow
                 // buttons in the system prompt; Settings always works.)
                 val problem by locationProblem.collectAsState()
+                // Status bar scrim: keeps the clock and icons readable over any map.
+                Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = 12.dp)))
+                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Orbit.c.screen.copy(alpha = 0.85f), Orbit.c.screen.copy(alpha = 0f)))))
                 problem?.let { p ->
                     Surface(
                         onClick = { openLocationSettings(p) },
                         shape = RoundedCornerShape(19.dp), color = OrbitColors.Sos, shadowElevation = 6.dp,
-                        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp, start = 16.dp, end = 16.dp).fillMaxWidth(),
+                        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = topPad, start = 16.dp, end = 16.dp).fillMaxWidth(),
                     ) {
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -346,7 +357,7 @@ class MainActivity : ComponentActivity() {
                         shadowElevation = 8.dp,
                         border = androidx.compose.foundation.BorderStroke(1.dp, Orbit.c.line),
                         modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding()
-                            .padding(top = if (problem != null) 136.dp else 64.dp).fillMaxWidth(0.9f)
+                            .padding(top = if (problem != null) topPad + 72.dp else topPad).fillMaxWidth(0.9f)
                             .semantics { contentDescription = text },
                     ) {
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -360,11 +371,11 @@ class MainActivity : ComponentActivity() {
                 }
                 UpdateBanner(
                     Modifier.align(Alignment.TopCenter).statusBarsPadding()
-                        .padding(top = (if (problem != null) 136.dp else 64.dp) + (if (shown != null) 60.dp else 0.dp), start = 16.dp, end = 16.dp),
+                        .padding(top = (if (problem != null) topPad + 72.dp else topPad) + (if (shown != null) 60.dp else 0.dp), start = 16.dp, end = 16.dp),
                 )
                 if (tilesBroken) {
                     Surface(
-                        onClick = { sheet = "safety" },
+                        onClick = { open("privacy") },
                         shape = RoundedCornerShape(19.dp), color = Orbit.c.screen, shadowElevation = 6.dp,
                         modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
                     ) {
@@ -385,11 +396,13 @@ class MainActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CirclePill(circle?.name ?: "No circle yet", circle?.members?.size) { sheet = "circles" }
+                        CirclePill(circle?.name ?: "No circle yet", circle?.members?.size) { open("circles") }
                         Spacer(Modifier.weight(1f))
-                        GlassRound(Icons.Filled.Settings, "Safety") { sheet = "safety" }
+                        GlassRound(Icons.Filled.Settings, "Settings") { open("settings") }
                         Spacer(Modifier.width(8.dp))
-                        SharingPill(paused) {
+                        SharingPill(paused, off = problem != null && !paused) {
+                            val p = problem
+                            if (p != null && !paused) { openLocationSettings(p); return@SharingPill }
                             io {
                                 if (paused) app.client.resumeSharing() else app.client.pauseSharing(null)
                                 sharing = app.client.sharingState(); syncNow()
@@ -433,8 +446,18 @@ class MainActivity : ComponentActivity() {
                                 onTrips = { tripsFor = it; sheet = "trips" },
                                 onCheckIn = { circle?.let { c -> io { app.client.checkIn(c.id, "I'm here"); sendAndConfirm("Checked in ✓ Your circle was told you're here.", "No connection. Your check-in goes out when you're back online.") } } },
                                 onPlaces = { sheet = "places" },
-                                onInvite = { sheet = "circles" },
-                                onSos = { io { if (sos) app.client.cancelSos() else app.client.startSos(""); sos = app.client.sosActive(); syncNow() } },
+                                onInvite = { if (circle != null) open("invite") else open("circles") },
+                                onCreate = { open("circles") },
+                                onSos = {
+                                    io {
+                                        if (sos) app.client.cancelSos() else app.client.startSos("")
+                                        sos = app.client.sosActive()
+                                        if (sos) { prefs.edit().putLong("sos_started", System.currentTimeMillis()).apply(); sosHidden = false }
+                                        syncNow()
+                                    }
+                                },
+                                onShowSos = { sosHidden = false },
+                                locationOff = problemNow != null,
                             )
                         }
                     }
@@ -442,40 +465,57 @@ class MainActivity : ComponentActivity() {
             }
 
         when (sheet) {
-            "circles" -> CirclesSheet(circle) { sheet = null }
             "places" -> circle?.let { PlacesSheet(it) { sheet = null } }
-            "safety" -> SafetySheet { sheet = null }
             "trips" -> if (circle != null && tripsFor != null) TripsSheet(circle, tripsFor!!, close = { sheet = null }) { t -> shownTrip = t; focus = null; sheet = null }
         }
         shownTrip?.let { t ->
-            Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = 64.dp), contentAlignment = Alignment.TopCenter) {
-                GlassChip(onClick = { shownTrip = null }) {
+            Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = topPad), contentAlignment = Alignment.TopCenter) {
+                GlassChip(onClick = { shownTrip = null; recenter++ }) {
                     Text("${Units.distance(t.distanceM)} trip · tap to close", style = OrbitType.chip)
                 }
             }
+        }
+        if (sos && !sosHidden) {
+            SosActiveScreen(circles, prefs.getLong("sos_started", 0L).takeIf { it > 0 }, onStop = {
+                io { app.client.cancelSos(); sos = app.client.sosActive(); syncNow() }
+            }, onHide = { sosHidden = true })
+        }
+        val close = { page = pageBack; pageBack = null }
+        when (page) {
+            "settings" -> SettingsPage(circle, close = { page = null },
+                onPause = { open("pause", back = "settings") }, onPlaces = { page = null; sheet = "places" }, onPrivacy = { open("privacy", back = "settings") })
+            "privacy" -> PrivacyPage(close)
+            "circles" -> CirclesPage(circles, selected, onSelect = { selected = it; focus = null }, onInvite = { open("invite", back = "circles") }, close = close)
+            "invite" -> if (circle != null) InvitePage(circle, close) else LaunchedEffect(Unit) { page = null }
+            "pause" -> PausePage(sharing, close,
+                onPause = { until -> io { app.client.pauseSharing(until); sharing = app.client.sharingState(); syncNow() }; page = null },
+                onResume = { io { app.client.resumeSharing(); sharing = app.client.sharingState(); syncNow() }; page = null })
         }
     }
 
     @Composable
     private fun SheetContent(
         circle: CircleSummary?, sos: Boolean,
-        onFocus: (Member) -> Unit, onTrips: (Member) -> Unit, onCheckIn: () -> Unit, onPlaces: () -> Unit, onInvite: () -> Unit, onSos: () -> Unit,
+        onFocus: (Member) -> Unit, onTrips: (Member) -> Unit, onCheckIn: () -> Unit, onPlaces: () -> Unit, onInvite: () -> Unit,
+        onCreate: () -> Unit, onSos: () -> Unit, onShowSos: () -> Unit, locationOff: Boolean,
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 19.dp)) {
             Grabber()
-            if (circle != null) {
-                val sharingCount = circle.members.count { it.sharing !is SharingState.Paused }
-                SheetTitle(circle.name, "$sharingCount sharing")
-            }
-            // Quick actions: round icon buttons with labels.
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            // Quick actions first (spec: home sheet), then the circle title and its people.
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 RoundAction(Icons.Filled.CheckCircle, "Check in", enabled = circle != null, onClick = onCheckIn)
                 RoundAction(Icons.Filled.Place, "Places", enabled = circle != null, onClick = onPlaces)
                 RoundAction(Icons.Filled.Add, "Invite", onClick = onInvite)
-                SosButton(sos, onSos)
+                SosButton(sos, onSos, onShowSos)
+            }
+            if (circle != null) {
+                val myId = app.client.myId()
+                // With location off you aren't really sharing, whatever the setting says.
+                val sharingCount = circle.members.count { it.sharing !is SharingState.Paused && !(locationOff && it.id == myId) }
+                SheetTitle(circle.name, "$sharingCount sharing")
             }
             if (circle == null) {
-                EmptyState(onInvite)
+                EmptyState(onCreate)
             } else {
                 LazyColumn(contentPadding = PaddingValues(bottom = 27.dp)) {
                     // Anyone in a crash alert goes to the top, where it can't be missed.
@@ -489,6 +529,10 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun EmptyState(onStart: () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 27.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(17.dp)).background(Orbit.c.accentSoft), contentAlignment = Alignment.Center) {
+                Icon(OrbitIcons.Group, null, tint = Orbit.c.accentInk, modifier = Modifier.size(28.dp))
+            }
+            Spacer(Modifier.height(12.dp))
             Text("Start your first circle", style = OrbitType.sheetTitle, color = Orbit.c.ink)
             Spacer(Modifier.height(4.dp))
             BodyText("Create one for family or friends, or join with an invite.")
@@ -534,9 +578,9 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.width(8.dp))
                 SmallRound(Icons.Filled.DateRange, "Trips", onClick = onTrips)
                 if (!me) {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(7.dp))
                     val first = m.displayName.substringBefore(' ').ifBlank { "them" }
-                    SmallRound(Icons.Filled.PlayArrow, "Live") {
+                    SmallRound(OrbitIcons.Bolt, "Live") {
                         io {
                             val wait = app.client.requestLive(c.id, m.id, now())
                             if (wait > 0u) { notice("You already asked $first. Try again in ${wait}s."); return@io }
@@ -544,7 +588,7 @@ class MainActivity : ComponentActivity() {
                             sendAndConfirm("Asked $first to share live location for 5 minutes ✓", "No connection. Your request goes to $first when you're back online.")
                         }
                     }
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(7.dp))
                     SmallRound(Icons.Filled.Notifications, "Ring") {
                         io {
                             val wait = app.client.ringMember(c.id, m.id, now())
@@ -586,7 +630,7 @@ class MainActivity : ComponentActivity() {
     private fun SmallRound(icon: ImageVector, label: String, onClick: () -> Unit) {
         FilledTonalIconButton(
             onClick = onClick, modifier = Modifier.size(34.dp), shape = CircleShape,
-            colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Orbit.c.screen2, contentColor = Orbit.c.accentInk),
+            colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Orbit.c.screen2, contentColor = Orbit.c.ink),
         ) {
             Icon(icon, contentDescription = label, modifier = Modifier.size(17.dp))
         }
@@ -606,9 +650,9 @@ class MainActivity : ComponentActivity() {
     private fun RoundAction(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             FilledTonalIconButton(
-                onClick = onClick, enabled = enabled, modifier = Modifier.size(52.dp), shape = CircleShape,
+                onClick = onClick, enabled = enabled, modifier = Modifier.size(53.dp), shape = CircleShape,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = Orbit.c.screen2, contentColor = Orbit.c.accentInk,
+                    containerColor = Orbit.c.screen2, contentColor = Orbit.c.ink,
                     disabledContainerColor = Orbit.c.screen2, disabledContentColor = Orbit.c.ink3.copy(alpha = 0.6f),
                 ),
             ) {
@@ -622,7 +666,7 @@ class MainActivity : ComponentActivity() {
 
     /** Long-press to send, so it can't fire from a pocket. Red radial disc and glow, like the SOS mockup. */
     @Composable
-    private fun SosButton(active: Boolean, onToggle: () -> Unit) {
+    private fun SosButton(active: Boolean, onToggle: () -> Unit, onShow: () -> Unit) {
         val density = androidx.compose.ui.platform.LocalDensity.current.density
         val brush: androidx.compose.ui.graphics.Brush = if (active) androidx.compose.ui.graphics.SolidColor(Color(0xFF1C1F23))
             else androidx.compose.ui.graphics.Brush.radialGradient(
@@ -632,11 +676,11 @@ class MainActivity : ComponentActivity() {
             )
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
-                Modifier.size(52.dp)
+                Modifier.size(53.dp)
                     .shadow(if (active) 4.dp else 10.dp, CircleShape, ambientColor = OrbitColors.Sos, spotColor = OrbitColors.Sos)
                     .clip(CircleShape).background(brush)
                     .border(3.dp, Color.White.copy(alpha = if (active) 0.25f else 0.18f), CircleShape)
-                    .pointerInput(active) { detectTapGestures(onLongPress = { onToggle() }) },
+                    .pointerInput(active) { detectTapGestures(onTap = { if (active) onShow() }, onLongPress = { onToggle() }) },
                 contentAlignment = Alignment.Center,
             ) { Text(if (active) "STOP" else "SOS", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, letterSpacing = 0.02.em) }
             Spacer(Modifier.height(6.dp))
@@ -647,7 +691,7 @@ class MainActivity : ComponentActivity() {
     /** See-through circle chip just under the status bar. */
     @Composable
     private fun CirclePill(name: String, count: Int?, onClick: () -> Unit) {
-        GlassChip(onClick = onClick) {
+        GlassChip(Modifier.semantics { contentDescription = "Circles" }, onClick = onClick) {
             Icon(Icons.Filled.Person, null, Modifier.size(16.dp), tint = Orbit.c.ink2)
             Spacer(Modifier.width(6.dp))
             Text(name, style = OrbitType.chip, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
@@ -658,8 +702,8 @@ class MainActivity : ComponentActivity() {
 
     /** The consent indicator: always on screen, one tap to pause or resume. */
     @Composable
-    private fun SharingPill(paused: Boolean, onClick: () -> Unit) {
-        val bg by animateColorAsState(if (paused) OrbitColors.Paused else Orbit.c.accent, label = "share")
+    private fun SharingPill(paused: Boolean, off: Boolean = false, onClick: () -> Unit) {
+        val bg by animateColorAsState(if (paused || off) OrbitColors.Paused else Orbit.c.accent, label = "share")
         Surface(
             shape = CircleShape, color = bg, onClick = onClick,
             modifier = Modifier.shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.18f)),
@@ -667,7 +711,7 @@ class MainActivity : ComponentActivity() {
             Row(Modifier.padding(horizontal = 13.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White.copy(alpha = if (paused) 0.6f else 1f)))
                 Spacer(Modifier.width(7.dp))
-                Text(if (paused) "Paused · Resume" else "Sharing · Pause", color = Color.White, style = OrbitType.accessory)
+                Text(when { paused -> "Paused · Resume"; off -> "Location off"; else -> "Sharing · Pause" }, color = Color.White, style = OrbitType.accessory)
             }
         }
     }
@@ -683,6 +727,7 @@ class MainActivity : ComponentActivity() {
         // Open on yourself once; after that only the recenter button moves the map to you.
         var centered by remember { mutableStateOf(false) }
         var handledRecenter by remember { mutableIntStateOf(0) }
+        val zoomedTrip = remember { arrayOfNulls<Trip>(1) }
         val myId = remember { runCatching { app.client.myId() }.getOrDefault("") }
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -714,6 +759,18 @@ class MainActivity : ComponentActivity() {
             },
             update = { map ->
                 map.overlays.clear()
+                // Places: a soft teal ring for each geofence.
+                val placeColor = OrbitColors.Accent.toArgb()
+                circle?.places?.forEach { pl ->
+                    map.overlays.add(Polygon(map).apply {
+                        points = Polygon.pointsAsCircle(GeoPoint(pl.lat, pl.lon), pl.radiusM.toDouble())
+                        fillPaint.color = androidx.core.graphics.ColorUtils.setAlphaComponent(placeColor, 30)
+                        outlinePaint.color = androidx.core.graphics.ColorUtils.setAlphaComponent(placeColor, 140)
+                        outlinePaint.strokeWidth = 2f * map.resources.displayMetrics.density
+                        title = pl.name
+                        setOnClickListener { _, _, _ -> false }
+                    })
+                }
                 circle?.members?.forEach { m ->
                     val f = m.lastFix ?: return@forEach
                     if (m.id == myId && me != null) return@forEach // you are the blue dot
@@ -755,10 +812,24 @@ class MainActivity : ComponentActivity() {
                         outlinePaint.strokeWidth = 4f * map.resources.displayMetrics.density
                         outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
                     })
-                    map.post { map.zoomToBoundingBox(BoundingBox.fromGeoPoints(pts).increaseByScale(1.3f), true) }
+                    // Fit the route once per trip. Worked out by hand: osmdroid's
+                    // zoomToBoundingBox misplaces the map for a straight north-south
+                    // route (zero width) or before the map has its size.
+                    if (zoomedTrip[0] !== trip) {
+                        zoomedTrip[0] = trip
+                        val north = pts.maxOf { it.latitude }; val south = pts.minOf { it.latitude }
+                        val east = pts.maxOf { it.longitude }; val west = pts.minOf { it.longitude }
+                        val midLat = (north + south) / 2
+                        val span = maxOf(north - south, (east - west) * Math.cos(Math.toRadians(midLat)), 0.003) * 1.6
+                        val zoom = (Math.log(360.0 / span) / Math.log(2.0)).coerceIn(3.0, 17.0)
+                        map.controller.setZoom(zoom)
+                        // A little south of the middle, so the route sits above the bottom sheet.
+                        map.controller.setCenter(GeoPoint(midLat - span * 0.25, (east + west) / 2))
+                    }
                     map.invalidate()
                     return@AndroidView
                 }
+                zoomedTrip[0] = null
                 val mine = me?.let { GeoPoint(it.latitude, it.longitude) }
                 when {
                     recenter != handledRecenter && mine != null -> {
@@ -805,42 +876,6 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    @Composable
-    private fun CirclesSheet(circle: CircleSummary?, close: () -> Unit) {
-        var text by remember { mutableStateOf("") }
-        OrbitSheet(close) {
-            Column(Modifier.padding(horizontal = 19.dp).padding(bottom = 27.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                SheetTitle("Circles")
-                RoundedField(text, { text = it }, "New circle name, or paste an invite")
-                PillButton(if (text.trim().startsWith("orbit1:")) "Join circle" else "Create circle", enabled = text.isNotBlank()) {
-                    io {
-                        val t = text.trim()
-                        if (t.startsWith("orbit1:")) app.client.joinCircle(t, now()) else app.client.createCircle(t)
-                        syncNow()
-                    }
-                    close()
-                }
-                if (circle != null) {
-                    Hairline()
-                    Text("Invite to ${circle.name}", style = OrbitType.rowTitle, color = Orbit.c.ink)
-                    Text("Invites are valid for 24 hours. Share them only with the person you're inviting.",
-                        style = OrbitType.caption, color = Orbit.c.ink3)
-                    SecondaryButton(onClick = {
-                        io {
-                            val inv = app.client.createInvite(circle.id, 86_400u, now())
-                            withContext(Dispatchers.Main) {
-                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, inv), "Share invite"))
-                            }
-                        }
-                    }) {
-                        Icon(Icons.Filled.Share, null, tint = Orbit.c.accentInk); Spacer(Modifier.width(8.dp)); Text("Share invite")
-                    }
-                    DangerButton("Leave ${circle.name}") { io { app.client.leaveCircle(circle.id); syncNow() }; close() }
-                }
-            }
-        }
-    }
-
     /** Trips (mockup 05): title, explanation, three summary tiles, rows with a route thumbnail. */
     @Composable
     private fun TripsSheet(circle: CircleSummary, m: Member, close: () -> Unit, onPick: (Trip) -> Unit) {
@@ -867,7 +902,7 @@ class MainActivity : ComponentActivity() {
                     else -> {
                         val all = trips!!
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SummaryTile(Units.distance(all.sumOf { it.distanceM }), "past 7 days", Modifier.weight(1f))
+                            SummaryTile(Units.distance(all.sumOf { it.distanceM }), "7 days", Modifier.weight(1f))
                             SummaryTile("${all.size}", if (all.size == 1) "trip" else "trips", Modifier.weight(1f))
                             SummaryTile(Units.duration(all.sumOf { it.endMs.toLong() - it.startMs.toLong() }), "moving", Modifier.weight(1f))
                         }
@@ -938,10 +973,13 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(16.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Add a place at your current location", style = OrbitType.rowTitle, color = Orbit.c.ink)
-                    RoundedField(name, { name = it }, "Name (Home, School…)")
-                    Text("Radius ${radius.toInt()} m", style = OrbitType.caption, color = Orbit.c.ink3)
-                    Slider(radius, { radius = it }, valueRange = 50f..1000f,
-                        colors = SliderDefaults.colors(thumbColor = Orbit.c.accent, activeTrackColor = Orbit.c.accent, inactiveTrackColor = Orbit.c.screen2))
+                    LabeledField(name, { name = it }, "Name (Home, School…)", "Home")
+                    GeofencePreview(radius)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Radius", Modifier.weight(1f), style = OrbitType.rowTitle, color = Orbit.c.ink)
+                        Text("${radius.toInt()} m", style = OrbitType.rowTitle.copy(fontWeight = FontWeight.Bold), color = Orbit.c.ink)
+                    }
+                    OrbitSlider(radius, { radius = it }, 50f..1000f)
                     PillButton("Add place") {
                         io {
                             val me = app.client.myHistory(0u, 0.0).lastOrNull() ?: error("Waiting for your location")
@@ -951,6 +989,26 @@ class MainActivity : ComponentActivity() {
                         close()
                     }
                 }
+            }
+        }
+    }
+
+    /** Add-place preview (spec: add place): the geofence ring around your pin, sized by the radius. */
+    @Composable
+    private fun GeofencePreview(radius: Float) {
+        val accent = Orbit.c.accent
+        val grid = Orbit.c.line
+        Box(Modifier.fillMaxWidth().height(130.dp).clip(RoundedCornerShape(17.dp)).background(Orbit.c.screen2), contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val step = 26.dp.toPx()
+                var x = step / 2; while (x < size.width) { drawLine(grid, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height), 1f); x += step }
+                var y = step / 2; while (y < size.height) { drawLine(grid, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 1f); y += step }
+                val r = (18f + (radius - 50f) / 950f * 42f).dp.toPx()
+                drawCircle(accent.copy(alpha = 0.16f), r, center)
+                drawCircle(accent, r, center, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(),
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 6f))))
+                drawCircle(Color.White, 9.dp.toPx(), center)
+                drawCircle(accent, 6.dp.toPx(), center)
             }
         }
     }

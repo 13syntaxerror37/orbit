@@ -112,6 +112,28 @@ private val OrbitShapes = Shapes(
     extraLarge = RoundedCornerShape(24.dp),
 )
 
+/** Inter, bundled (Latin subset), as in the mockups: Roboto is wider and rounder. */
+val Inter = androidx.compose.ui.text.font.FontFamily(
+    androidx.compose.ui.text.font.Font(R.font.inter_regular, androidx.compose.ui.text.font.FontWeight.Normal),
+    androidx.compose.ui.text.font.Font(R.font.inter_medium, androidx.compose.ui.text.font.FontWeight.Medium),
+    androidx.compose.ui.text.font.Font(R.font.inter_semibold, androidx.compose.ui.text.font.FontWeight.SemiBold),
+    androidx.compose.ui.text.font.Font(R.font.inter_bold, androidx.compose.ui.text.font.FontWeight.Bold),
+    androidx.compose.ui.text.font.Font(R.font.inter_extrabold, androidx.compose.ui.text.font.FontWeight.ExtraBold),
+)
+
+private val OrbitTypography = androidx.compose.material3.Typography().let { t ->
+    androidx.compose.material3.Typography(
+        displayLarge = t.displayLarge.copy(fontFamily = Inter), displayMedium = t.displayMedium.copy(fontFamily = Inter),
+        displaySmall = t.displaySmall.copy(fontFamily = Inter), headlineLarge = t.headlineLarge.copy(fontFamily = Inter),
+        headlineMedium = t.headlineMedium.copy(fontFamily = Inter), headlineSmall = t.headlineSmall.copy(fontFamily = Inter),
+        titleLarge = t.titleLarge.copy(fontFamily = Inter), titleMedium = t.titleMedium.copy(fontFamily = Inter),
+        titleSmall = t.titleSmall.copy(fontFamily = Inter), bodyLarge = t.bodyLarge.copy(fontFamily = Inter),
+        bodyMedium = t.bodyMedium.copy(fontFamily = Inter), bodySmall = t.bodySmall.copy(fontFamily = Inter),
+        labelLarge = t.labelLarge.copy(fontFamily = Inter), labelMedium = t.labelMedium.copy(fontFamily = Inter),
+        labelSmall = t.labelSmall.copy(fontFamily = Inter),
+    )
+}
+
 /** Sheets: 24 dp top corners (spec: bottom sheet). */
 val SheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
@@ -139,6 +161,6 @@ fun orbitIsDark(): Boolean {
 fun OrbitTheme(content: @Composable () -> Unit) {
     val p = if (orbitIsDark()) DarkPalette else LightPalette
     CompositionLocalProvider(LocalOrbitPalette provides p) {
-        MaterialTheme(colorScheme = scheme(p), shapes = OrbitShapes, content = content)
+        MaterialTheme(colorScheme = scheme(p), shapes = OrbitShapes, typography = OrbitTypography, content = content)
     }
 }
