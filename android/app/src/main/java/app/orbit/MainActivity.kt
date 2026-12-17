@@ -750,6 +750,21 @@ class MainActivity : ComponentActivity() {
                     controller.setCenter(own ?: GeoPoint(30.0, 0.0))
                     // Keep more decoded tiles in memory, so panning back is instant.
                     tileProvider.ensureCapacity(160)
+                    // One world only: no copies side by side or above and below, and
+                    // no zooming out past the point where the world fills the screen.
+                    isHorizontalMapRepetitionEnabled = false
+                    isVerticalMapRepetitionEnabled = false
+                    setScrollableAreaLimitLatitude(MapView.getTileSystem().maxLatitude, MapView.getTileSystem().minLatitude, 0)
+                    setScrollableAreaLimitLongitude(MapView.getTileSystem().minLongitude, MapView.getTileSystem().maxLongitude, 0)
+                    addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+                        val w = r - l; val h = b - t
+                        if (w <= 0 || h <= 0) return@addOnLayoutChangeListener
+                        // Tiles are 256 px scaled to the screen density; the world is 256 · 2^z of them across.
+                        val tile = 256.0 * v.resources.displayMetrics.density
+                        val fill = Math.log(maxOf(w, h) / tile) / Math.log(2.0)
+                        minZoomLevel = fill.coerceAtLeast(0.0)
+                        if (zoomLevelDouble < minZoomLevel) controller.setZoom(minZoomLevel)
+                    }
                     // When the map stops moving, load the tiles around the screen
                     // and one zoom level in and out, so the next move is instant.
                     val settle = Runnable {

@@ -425,6 +425,8 @@ struct OrbitMapView: UIViewRepresentable {
         map.delegate = context.coordinator
         map.showsCompass = false
         map.pointOfInterestFilter = .excludingAll
+        // One world only: keep the camera over it (no repeats beside it).
+        map.setCameraBoundary(MKMapView.CameraBoundary(mapRect: .world), animated: false)
         map.addOverlay(TorTileOverlay(client: client), level: .aboveLabels)
         // Your own position as the standard blue dot (only while the map is on screen).
         map.showsUserLocation = true
@@ -511,6 +513,17 @@ struct OrbitMapView: UIViewRepresentable {
         private var settle: DispatchWorkItem?
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             settle?.cancel()
+            // Don't zoom out past the world filling the screen (MapKit would
+            // otherwise show copies of it side by side).
+            let world = MKMapRect.world, v = mapView.visibleMapRect
+            let over = max(v.size.width / world.size.width, v.size.height / world.size.height)
+            if over > 1.001 {
+                let w = v.size.width / over, h = v.size.height / over
+                let x = min(max(v.midX - w / 2, world.minX), world.maxX - w)
+                let y = min(max(v.midY - h / 2, world.minY), world.maxY - h)
+                mapView.setVisibleMapRect(MKMapRect(x: x, y: y, width: w, height: h), animated: true)
+                return
+            }
             guard let c = client else { return }
             let r = mapView.region
             let width = Double(mapView.bounds.width)
