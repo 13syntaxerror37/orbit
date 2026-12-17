@@ -8,7 +8,7 @@ fn tiles_over_kept_open_connections() {
     let Ok(relay) = std::env::var("ORBIT_TEST_RELAY") else { return };
     let t = LoopbackTransport::new(&relay).unwrap();
     for round in 0..3 {
-        let paths: Vec<String> = (0..8).map(|i| format!("{}/12/{}/{}", orbit_core::wire::TILE_PATH, 650 + i, 1580 + round)).collect();
+        let paths: Vec<String> = (0..8).map(|i| format!("{}/12/{}/{}?f=webp", orbit_core::wire::TILE_PATH, 650 + i, 1580 + round)).collect();
         let r = t.get_many(&paths);
         assert_eq!(r.iter().filter(|x| x.is_ok()).count(), 8, "round {round}: {:?}", r.iter().map(|x| x.as_ref().map(|b| b.len())).collect::<Vec<_>>());
     }

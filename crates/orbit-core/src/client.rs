@@ -789,7 +789,7 @@ impl OrbitClient {
             touch(&path);
             return Ok(b);
         }
-        let bytes = self.tiles.fetch(self.transport.as_ref(), format!("{}/{z}/{x}/{y}", crate::wire::TILE_PATH))?;
+        let bytes = self.tiles.fetch(self.transport.as_ref(), tile_url(z, x, y))?;
         self.store_tile(z, x, y, &bytes);
         Ok(bytes)
     }
@@ -871,7 +871,7 @@ impl OrbitClient {
                         return;
                     }
                     let Some(chunk) = next.lock().unwrap().next() else { return };
-                    let paths: Vec<String> = chunk.iter().map(|(z, x, y)| format!("{}/{z}/{x}/{y}", crate::wire::TILE_PATH)).collect();
+                    let paths: Vec<String> = chunk.iter().map(|(z, x, y)| tile_url(*z, *x, *y)).collect();
                     let results = self.transport.get_many(&paths);
                     if results.iter().all(|r| r.is_err()) {
                         return; // relay unreachable: try again on the next move
@@ -915,7 +915,7 @@ impl OrbitClient {
             std::thread::scope(|s| {
                 for chunk in todo.chunks(todo.len().div_ceil(4)) {
                     s.spawn(move || {
-                        let paths: Vec<String> = chunk.iter().map(|(z, x, y)| format!("{}/{z}/{x}/{y}", crate::wire::TILE_PATH)).collect();
+                        let paths: Vec<String> = chunk.iter().map(|(z, x, y)| tile_url(*z, *x, *y)).collect();
                         let results = self.transport.get_many(&paths);
                         // Relay unreachable (every tile failed): give up until the
                         // next open instead of retrying each tile alone, which
@@ -1329,6 +1329,12 @@ fn load(path: &std::path::Path, key: &[u8; 32]) -> Result<State, OrbitError> {
     // Files from before `Ext` existed simply end here.
     st.ext = if rest.is_empty() { Ext::default() } else { postcard::from_bytes(rest).unwrap_or_default() };
     Ok(st)
+}
+
+/// Ask for WebP: the relay re-encodes OSM's PNGs at about half the size (an
+/// older relay ignores the flag and sends PNG; both decode the same way).
+fn tile_url(z: u8, x: u32, y: u32) -> String {
+    format!("{}/{z}/{x}/{y}?f=webp", crate::wire::TILE_PATH)
 }
 
 /// About 8000 tiles (roughly 200 MB): the places you go stay on the phone.

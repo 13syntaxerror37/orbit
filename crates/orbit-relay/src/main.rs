@@ -160,18 +160,45 @@ struct TileProxy {
     upstream: String,
     http: reqwest::Client,
     cache: Mutex<HashMap<(u8, u32, u32), Bytes>>,
+    webp_cache: Mutex<HashMap<(u8, u32, u32), Bytes>>,
 }
 
 const TILE_CACHE_MAX: usize = 20_000;
 
-async fn tile(State(app): State<Arc<App>>, Path((z, x, y)): Path<(u8, u32, u32)>) -> Result<([(axum::http::HeaderName, &'static str); 1], Bytes), StatusCode> {
+async fn tile(State(app): State<Arc<App>>, Path((z, x, y)): Path<(u8, u32, u32)>, uri: axum::http::Uri) -> Result<([(axum::http::HeaderName, &'static str); 1], Bytes), StatusCode> {
     let proxy = app.tiles.as_ref().ok_or(StatusCode::NOT_FOUND)?;
     if z > 19 || x >= 1u32 << z || y >= 1u32 << z {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let hdr = [(axum::http::header::CONTENT_TYPE, "image/png")];
+    // Newer apps ask for WebP (?f=webp): about half the bytes over Tor.
+    let webp = uri.query().is_some_and(|q| q.split('&').any(|p| p == "f=webp"));
+    if webp {
+        let hdr = [(axum::http::header::CONTENT_TYPE, "image/webp")];
+        if let Some(b) = proxy.webp_cache.lock().await.get(&(z, x, y)) {
+            return Ok((hdr, b.clone()));
+        }
+        let png = png_tile(proxy, z, x, y).await?;
+        let out = tokio::task::spawn_blocking(move || to_webp(&png)).await.ok().flatten().ok_or(StatusCode::BAD_GATEWAY)?;
+        let mut cache = proxy.webp_cache.lock().await;
+        if cache.len() >= TILE_CACHE_MAX {
+            cache.clear();
+        }
+        cache.insert((z, x, y), out.clone());
+        return Ok((hdr, out));
+    }
+    Ok(([(axum::http::header::CONTENT_TYPE, "image/png")], png_tile(proxy, z, x, y).await?))
+}
+
+/// Lossy WebP at a quality where map labels stay crisp.
+fn to_webp(png: &[u8]) -> Option<Bytes> {
+    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.to_rgb8();
+    let enc = webp::Encoder::from_rgb(img.as_raw(), img.width(), img.height());
+    Some(Bytes::copy_from_slice(&enc.encode(82.0)))
+}
+
+async fn png_tile(proxy: &TileProxy, z: u8, x: u32, y: u32) -> Result<Bytes, StatusCode> {
     if let Some(b) = proxy.cache.lock().await.get(&(z, x, y)) {
-        return Ok((hdr, b.clone()));
+        return Ok(b.clone());
     }
     let url = proxy.upstream.replace("{z}", &z.to_string()).replace("{x}", &x.to_string()).replace("{y}", &y.to_string());
     let resp = proxy.http.get(url).send().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
@@ -184,7 +211,7 @@ async fn tile(State(app): State<Arc<App>>, Path((z, x, y)): Path<(u8, u32, u32)>
         cache.clear(); // simple and bounded
     }
     cache.insert((z, x, y), bytes.clone());
-    Ok((hdr, bytes))
+    Ok(bytes)
 }
 
 fn now_s() -> u64 {
@@ -217,6 +244,7 @@ async fn main() {
         upstream,
         http: reqwest::Client::builder().user_agent(concat!("orbit-relay/", env!("CARGO_PKG_VERSION"))).build().expect("http client"),
         cache: Mutex::new(HashMap::new()),
+        webp_cache: Mutex::new(HashMap::new()),
     });
     let geocode = arg("--geocode").map(|upstream| GeocodeProxy {
         upstream,
