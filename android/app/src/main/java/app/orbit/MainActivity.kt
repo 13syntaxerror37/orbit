@@ -438,7 +438,7 @@ class MainActivity : ComponentActivity() {
                     Surface(
                         shape = SheetShape,
                         color = Orbit.c.screen, shadowElevation = 12.dp,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = screenH * (if (alert) 0.62f else 0.46f)),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = screenH * (if (alert) 0.62f else if (circle == null) 0.56f else 0.46f)),
                     ) {
                         Column(Modifier.padding(top = 10.dp)) {
                             SheetContent(circle, sos,
@@ -529,10 +529,13 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun EmptyState(onStart: () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 27.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(17.dp)).background(Orbit.c.accentSoft), contentAlignment = Alignment.Center) {
-                Icon(OrbitIcons.Group, null, tint = Orbit.c.accentInk, modifier = Modifier.size(28.dp))
+            // The icon tile only where there's room: a small screen must still show the button.
+            if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 700) {
+                Box(Modifier.size(56.dp).clip(RoundedCornerShape(17.dp)).background(Orbit.c.accentSoft), contentAlignment = Alignment.Center) {
+                    Icon(OrbitIcons.Group, null, tint = Orbit.c.accentInk, modifier = Modifier.size(28.dp))
+                }
+                Spacer(Modifier.height(12.dp))
             }
-            Spacer(Modifier.height(12.dp))
             Text("Start your first circle", style = OrbitType.sheetTitle, color = Orbit.c.ink)
             Spacer(Modifier.height(4.dp))
             BodyText("Create one for family or friends, or join with an invite.")
