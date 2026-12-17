@@ -260,3 +260,29 @@ struct Segmented: View {
         .background(Capsule().fill(track))
     }
 }
+
+/// The Orbit logo (design/logo/orbit-logo.svg), drawn as the website does: a rounded
+/// gradient square, a ring, a centre dot and an orbit dot that can circle slowly.
+struct OrbitLogo: View {
+    var size: CGFloat = 62
+    var spin = false
+    var body: some View {
+        let u = size / 28
+        TimelineView(.animation(paused: !spin)) { ctx in
+            let angle: Double = spin ? ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 12) / 12 * 2 * Double.pi : 0
+            ZStack {
+                RoundedRectangle(cornerRadius: 9 * u)
+                    .fill(LinearGradient(stops: [.init(color: Color(red: 0.31, green: 0.82, blue: 0.74), location: 0),
+                                                 .init(color: Color(red: 0.06, green: 0.62, blue: 0.54), location: 0.55),
+                                                 .init(color: Color(red: 0.04, green: 0.43, blue: 0.38), location: 1)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                Circle().stroke(.white.opacity(0.75), lineWidth: 1.5 * u).frame(width: 16.5 * u, height: 16.5 * u)
+                Circle().fill(.white).frame(width: 6 * u, height: 6 * u)
+                Circle().fill(.white).frame(width: 5 * u, height: 5 * u)
+                    .offset(x: 9 * u * CGFloat(sin(angle)), y: -9 * u * CGFloat(cos(angle)))
+            }
+            .frame(width: size, height: size)
+        }
+        .accessibilityLabel("Orbit")
+    }
+}

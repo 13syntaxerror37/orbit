@@ -217,10 +217,7 @@ class MainActivity : ComponentActivity() {
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
               ) {
-                Box(
-                    Modifier.size(62.dp).clip(RoundedCornerShape(19.dp)).background(Orbit.c.accent),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.LocationOn, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
+                OrbitLogo(62.dp, spin = true)
                 Spacer(Modifier.height(8.dp))
                 Text("Welcome to Orbit", style = OrbitType.screenTitle, color = Orbit.c.ink)
                 BodyText(
