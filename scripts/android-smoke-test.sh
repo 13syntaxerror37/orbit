@@ -447,6 +447,33 @@ if softtap "Dark"; then
 fi
 adb shell input keyevent KEYCODE_BACK; sleep 2
 
+# 9d. SOS: hold SOS for the dark red screen; a short hold on STOP fills part
+#     of the ring and lets go (SOS stays on); a full 2 s hold cancels it.
+at() { # centre of the first node whose text or content-desc is exactly $1
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null
+  python3 - "$1" <<'PY'
+import re,sys
+x=open('smoke/ui.xml').read()
+m=re.search(r'(?:text|content-desc)="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(sys.argv[1]), x)
+print(f"{(int(m[1])+int(m[3]))//2} {(int(m[2])+int(m[4]))//2}" if m else "")
+PY
+}
+front
+p=$(at "SOS")
+if [ -n "$p" ]; then
+  adb shell input swipe $p $p 1500; sleep 4
+  adb exec-out screencap -p > smoke/d-13-sos.png
+  seen "SOS ACTIVE" || fail "SOS screen not shown"
+  q=$(at "Stop SOS, hold to cancel")
+  [ -n "$q" ] || fail "no STOP button"
+  adb shell input swipe $q $q 900 &
+  sleep 0.7; adb exec-out screencap -p > smoke/d-13-sos-holding.png; wait; sleep 1
+  seen "SOS ACTIVE" || fail "a short hold cancelled SOS"
+  adb shell input swipe $q $q 2600; sleep 4
+  seen "SOS ACTIVE" && fail "holding STOP did not cancel SOS"
+  adb exec-out screencap -p > smoke/d-13-sos-stopped.png
+fi
+
 # 11. Update from inside the app: a newer build is found, downloaded and
 #     installed, and the circle is still there afterwards.
 if [ -n "$NEXT" ]; then
