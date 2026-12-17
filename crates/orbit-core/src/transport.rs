@@ -13,6 +13,40 @@ use std::sync::Mutex;
 use crate::error::OrbitError;
 use crate::wire::{SyncRequest, SyncResponse, SYNC_PATH};
 
+/// Tile-loading counters for the map speed test (test builds read them).
+pub mod stats {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    pub static CONNECTS: AtomicU64 = AtomicU64::new(0);
+    pub static CONNECT_MS: AtomicU64 = AtomicU64::new(0);
+    pub static REUSED: AtomicU64 = AtomicU64::new(0);
+    pub static BATCHES: AtomicU64 = AtomicU64::new(0);
+    pub static TILES: AtomicU64 = AtomicU64::new(0);
+    pub static BYTES: AtomicU64 = AtomicU64::new(0);
+    pub static BATCH_MS: AtomicU64 = AtomicU64::new(0);
+    pub static BATCH_MS_MAX: AtomicU64 = AtomicU64::new(0);
+    pub static FIRST_BYTE_MS: AtomicU64 = AtomicU64::new(0);
+
+    pub fn batch(ms: u64, tiles: u64, bytes: u64, first_byte_ms: u64) {
+        BATCHES.fetch_add(1, Relaxed);
+        TILES.fetch_add(tiles, Relaxed);
+        BYTES.fetch_add(bytes, Relaxed);
+        BATCH_MS.fetch_add(ms, Relaxed);
+        BATCH_MS_MAX.fetch_max(ms, Relaxed);
+        FIRST_BYTE_MS.fetch_add(first_byte_ms, Relaxed);
+    }
+
+    /// One line, then reset.
+    pub fn take() -> String {
+        let g = |a: &AtomicU64| a.swap(0, Relaxed);
+        let (c, cms, r, b, t, by, bms, bmax, fb) = (g(&CONNECTS), g(&CONNECT_MS), g(&REUSED), g(&BATCHES), g(&TILES), g(&BYTES), g(&BATCH_MS), g(&BATCH_MS_MAX), g(&FIRST_BYTE_MS));
+        let avg = |x: u64, n: u64| if n == 0 { 0 } else { x / n };
+        format!(
+            "new streams {c} (avg {} ms), reused {r}; batches {b}, tiles {t}, {} KB, avg batch {} ms (first byte {} ms), worst {bmax} ms",
+            avg(cms, c), by / 1024, avg(bms, b), avg(fb, b)
+        )
+    }
+}
+
 pub trait Transport: Send + Sync {
     fn sync(&self, req: &SyncRequest) -> Result<SyncResponse, OrbitError>;
     /// Plain GET against the relay (used for map tiles, so tile requests are
@@ -276,10 +310,12 @@ mod tor {
 
     /// Send pipelined requests and read up to `n` responses. Returns what
     /// arrived and whether the stream can be used again.
-    async fn exchange(stream: &mut arti_client::DataStream, req: &[u8], n: usize) -> (Vec<Result<Vec<u8>, OrbitError>>, bool) {
+    async fn exchange(stream: &mut arti_client::DataStream, req: &[u8], n: usize) -> (Vec<Result<Vec<u8>, OrbitError>>, bool, u64) {
         let mut out = Vec::with_capacity(n);
+        let t0 = std::time::Instant::now();
+        let mut first_byte = 0;
         if stream.write_all(req).await.is_err() || stream.flush().await.is_err() {
-            return (out, false);
+            return (out, false, 0);
         }
         let mut buf = Vec::new();
         let mut chunk = vec![0u8; 32 * 1024];
@@ -298,11 +334,16 @@ mod tor {
             }
             match stream.read(&mut chunk).await {
                 Ok(0) | Err(_) => close = true,
-                Ok(k) => buf.extend_from_slice(&chunk[..k]),
+                Ok(k) => {
+                    if first_byte == 0 {
+                        first_byte = t0.elapsed().as_millis() as u64;
+                    }
+                    buf.extend_from_slice(&chunk[..k])
+                }
             }
         }
         let reusable = !close && out.len() == n && buf.is_empty();
-        (out, reusable)
+        (out, reusable, first_byte)
     }
 
     impl TorTransport {
@@ -395,8 +436,12 @@ mod tor {
                     if out.len() == paths.len() {
                         break;
                     }
+                    let t0 = std::time::Instant::now();
                     let mut stream = if fresh {
-                        match self.client.connect((self.host.as_str(), self.port)).await {
+                        let r = self.client.connect((self.host.as_str(), self.port)).await;
+                        stats::CONNECTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        stats::CONNECT_MS.fetch_add(t0.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+                        match r {
                             Ok(s) => s,
                             Err(e) => {
                                 while out.len() < paths.len() {
@@ -407,13 +452,19 @@ mod tor {
                         }
                     } else {
                         match self.take_idle() {
-                            Some(s) => s,
+                            Some(s) => {
+                                stats::REUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                s
+                            }
                             None => continue,
                         }
                     };
+                    let t1 = std::time::Instant::now();
                     let req = encode_http_gets_keepalive(&self.host, &paths[out.len()..]);
                     let want = paths.len() - out.len();
-                    let (got, reusable) = exchange(&mut stream, &req, want).await;
+                    let (got, reusable, first_byte) = exchange(&mut stream, &req, want).await;
+                    let bytes: usize = got.iter().map(|r| r.as_ref().map_or(0, |b| b.len())).sum();
+                    stats::batch(t1.elapsed().as_millis() as u64, got.iter().filter(|r| r.is_ok()).count() as u64, bytes as u64, first_byte);
                     out.extend(got);
                     if reusable {
                         self.put_idle(stream);

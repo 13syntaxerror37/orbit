@@ -53,6 +53,7 @@ object MapBench {
             val times = mutableListOf<Long>()
             val lines = mutableListOf<String>()
             Log.i("OrbitBench", "START at ${start.latitude},${start.longitude}")
+            Log.i("OrbitBench", "  before: " + runCatching { OrbitApp.instance.client.tileStats() }.getOrDefault("?"))
             for (s in steps) {
                 val w = withContext(Dispatchers.Main) { m.width.toDouble() }
                 val h = withContext(Dispatchers.Main) { m.height.toDouble() }
@@ -73,6 +74,7 @@ object MapBench {
                 val line = "${s.name}: ${if (done) "$ms ms" else "not done after 30 s"}"
                 lines += line
                 Log.i("OrbitBench", "STEP $line")
+                Log.i("OrbitBench", "  net: " + runCatching { OrbitApp.instance.client.tileStats() }.getOrDefault("?"))
                 delay(2000) // a person looks at the map before moving again
             }
             val sorted = times.sorted()

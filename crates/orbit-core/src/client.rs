@@ -793,6 +793,11 @@ impl OrbitClient {
         Ok(bytes)
     }
 
+    /// Tile-loading counters since the last call (map speed test only).
+    pub fn tile_stats(&self) -> String {
+        crate::transport::stats::take()
+    }
+
     /// A tile from the phone's cache only, never the network. The map uses it
     /// to show a blurry zoomed-up parent tile at once while the sharp one loads,
     /// and when there is no connection.

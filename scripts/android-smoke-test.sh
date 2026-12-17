@@ -413,7 +413,7 @@ if [ -n "${ORBIT_ONION:-}" ]; then
   for _ in $(seq 1 60); do adb logcat -d -s OrbitBench | grep -q "DONE" && break; sleep 10; done
   adb exec-out screencap -p > smoke/7b-map-speed.png
   echo "=== MAP SPEED OVER TOR (cold cache) ==="
-  adb logcat -d -s OrbitBench | grep -E "START|STEP|DONE" | sed 's/.*OrbitBench: //' | tee smoke/map-speed.txt
+  adb logcat -d -s OrbitBench | grep -E "START|STEP|DONE|net:|before:" | sed 's/.*OrbitBench: //' | tee smoke/map-speed.txt
   adb logcat -d -s OrbitTiles | tail -5
   echo "======================================="
 fi
