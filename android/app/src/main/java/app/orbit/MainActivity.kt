@@ -396,8 +396,8 @@ class MainActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CirclePill(circle?.name ?: "No circle yet", circle?.members?.size) { open("circles") }
-                        Spacer(Modifier.weight(1f))
+                        CirclePill(circle?.name ?: "No circle yet", circle?.members?.size, Modifier.weight(1f, fill = false)) { open("circles") }
+                        Spacer(Modifier.weight(0.001f).widthIn(min = 8.dp))
                         GlassRound(Icons.Filled.Settings, "Settings") { open("settings") }
                         Spacer(Modifier.width(8.dp))
                         SharingPill(paused, off = problem != null && !paused) {
@@ -693,11 +693,12 @@ class MainActivity : ComponentActivity() {
 
     /** See-through circle chip just under the status bar. */
     @Composable
-    private fun CirclePill(name: String, count: Int?, onClick: () -> Unit) {
-        GlassChip(Modifier.semantics { contentDescription = "Circles" }, onClick = onClick) {
+    private fun CirclePill(name: String, count: Int?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+        // On a narrow phone the circle name gives way, never the sharing status.
+        GlassChip(modifier.semantics { contentDescription = "Circles" }, onClick = onClick) {
             Icon(Icons.Filled.Person, null, Modifier.size(16.dp), tint = Orbit.c.ink2)
             Spacer(Modifier.width(6.dp))
-            Text(name, style = OrbitType.chip, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 110.dp))
+            Text(name, style = OrbitType.chip, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).widthIn(max = 150.dp))
             count?.let { Text(" · $it", style = OrbitType.chip, color = Orbit.c.ink2) }
             Text("  ▾", color = Orbit.c.ink3, style = OrbitType.chip)
         }
