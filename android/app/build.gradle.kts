@@ -14,8 +14,9 @@ android {
         // CI numbers its builds, so phones can tell which one is newer.
         versionCode = System.getenv("ORBIT_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = "0.1.$versionCode"
-        // Look for updates by itself: only in builds that get the permanent
-        // signing key, since Android refuses an update signed differently.
+        // Look for updates by itself: only in CI builds, which can get the
+        // permanent signing key (scripts/sign-release.ps1): Android refuses an
+        // update signed differently.
         buildConfigField("boolean", "UPDATES", (System.getenv("ORBIT_UPDATES") == "1").toString())
         // Set your relay's onion address here (or at runtime in settings).
         buildConfigField("String", "RELAY", "\"http://REPLACE_WITH_YOUR_RELAY.onion\"")
