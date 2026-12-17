@@ -175,7 +175,7 @@ jobs:
               img = imgs[f["imageIndex"]]["name"] if f.get("imageIndex", -1) < len(imgs) else "?"
               print(img, f.get("symbol", "?"), f.get("sourceFile", ""), f.get("sourceLine", ""))
           PY
-            xcrun simctl spawn "$DEV" log show --last 2m --style compact --predicate 'process == "Orbit"' | grep -iE "fatal|error|crash" | tail -20 || true
+            xcrun simctl spawn "$DEV" log show --last 2m --style compact --predicate 'process == "Orbit"' | grep -iE "fatal|error|crash|keychain" | tail -20 || true
             exit 1
           fi
           xcrun simctl ui "$DEV" appearance dark || true
