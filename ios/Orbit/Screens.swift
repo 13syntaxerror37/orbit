@@ -573,6 +573,9 @@ struct SosActiveView: View {
     @EnvironmentObject var model: AppModel
     let started: Date?
     let hide: () -> Void
+    @State private var hold: CGFloat = 0
+    @State private var held = false
+    static let holdSeconds = 2.0
 
     var body: some View {
         ZStack {
@@ -607,12 +610,18 @@ struct SosActiveView: View {
                 .background(Circle().fill(RadialGradient(colors: [Color(red: 0.23, green: 0.24, blue: 0.26), Color(red: 0.08, green: 0.09, blue: 0.10)],
                                                           center: .center, startRadius: 0, endRadius: 90)))
                 .padding(14)
-                .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 6))
+                // While held, the ring fills clockwise; letting go early resets it.
+                .overlay(Circle().stroke(.white.opacity(0.25), lineWidth: 6))
+                .overlay(Circle().trim(from: 0, to: hold).stroke(.white, style: StrokeStyle(lineWidth: 6, lineCap: .round)).rotationEffect(.degrees(-90)))
                 .shadow(color: OrbitStyle.sos.opacity(0.6), radius: 24)
-                .onLongPressGesture(minimumDuration: 1) {
+                .onLongPressGesture(minimumDuration: Self.holdSeconds, perform: {
+                    held = true
                     UINotificationFeedbackGenerator().notificationOccurred(.warning)
                     model.run { try $0.cancelSos() }
-                }
+                }, onPressingChanged: { pressing in
+                    if pressing { held = false; withAnimation(.linear(duration: Self.holdSeconds)) { hold = 1 } }
+                    else if !held { withAnimation(.easeOut(duration: 0.25)) { hold = 0 } }
+                })
                 .accessibilityLabel("Stop SOS, hold to cancel")
                 .padding(.top, 34)
                 VStack(spacing: 8) {

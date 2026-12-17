@@ -8,7 +8,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -435,6 +439,9 @@ fun PausePage(sharing: SharingState, close: () -> Unit, onPause: (ULong?) -> Uni
 
 // ---------------------------------------------------------------- 13 SOS active
 
+/** How long STOP must be held to cancel SOS. */
+private const val HOLD_MS = 2000
+
 /** Dark red SOS background (spec: SOS screen), the same in both themes. */
 val SosBackground = Brush.verticalGradient(listOf(Color(0xFF2A0F12), Color(0xFF120709)))
 
@@ -461,13 +468,43 @@ fun SosActiveScreen(circles: List<CircleSummary>, startedMs: Long?, onStop: () -
             Text("Your circles see your live, high-accuracy location until you stop. This works even while sharing is paused.",
                 color = Color.White.copy(alpha = 0.75f), style = OrbitType.body, textAlign = TextAlign.Center)
             Spacer(Modifier.height(34.dp))
-            // STOP: near-black disc in a white ring; hold to cancel, so it can't stop by accident.
+            // STOP: near-black disc in a ring; hold to cancel, so it can't stop by
+            // accident. While held, the ring fills clockwise; letting go early resets it.
+            val hold = remember { androidx.compose.animation.core.Animatable(0f) }
+            val holdScope = rememberCoroutineScope()
+            val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
             Box(
-                Modifier.size(190.dp).clip(CircleShape).border(6.dp, Color.White.copy(alpha = 0.85f), CircleShape).padding(14.dp)
+                Modifier.size(190.dp)
+                    .drawBehind {
+                        val sw = 6.dp.toPx()
+                        val arc = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw)
+                        val tl = androidx.compose.ui.geometry.Offset(sw / 2, sw / 2)
+                        drawArc(Color.White.copy(alpha = 0.25f), 0f, 360f, false, tl, arc, style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
+                        drawArc(Color.White, -90f, 360f * hold.value, false, tl, arc,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                    }
+                    .padding(14.dp)
                     .shadow(20.dp, CircleShape, ambientColor = OrbitColors.Sos, spotColor = OrbitColors.Sos)
                     .clip(CircleShape).background(Brush.radialGradient(listOf(Color(0xFF3A3D42), Color(0xFF15171A))))
-                    .pointerInput(Unit) { detectTapGestures(onLongPress = { onStop() }) }
-                    .semantics { contentDescription = "Stop SOS, hold to cancel" },
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown()
+                            val fill = holdScope.launch {
+                                hold.animateTo(1f, androidx.compose.animation.core.tween(HOLD_MS, easing = androidx.compose.animation.core.LinearEasing))
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                onStop()
+                            }
+                            waitForUpOrCancellation()
+                            if (hold.value < 1f) {
+                                fill.cancel()
+                                holdScope.launch { hold.animateTo(0f, androidx.compose.animation.core.tween(250)) }
+                            }
+                        }
+                    }
+                    .semantics {
+                        contentDescription = "Stop SOS, hold to cancel"
+                        onLongClick("Stop SOS") { onStop(); true }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
