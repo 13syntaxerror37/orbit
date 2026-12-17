@@ -6,8 +6,10 @@ set -uxo pipefail
 APK=$1
 NEXT=${2:-}   # the same app with a higher version number, to test updating
 mkdir -p smoke
+# Local relay port: change it when another test on this machine already uses 8080.
+RP=${ORBIT_RELAY_PORT:-8080}
 # Same tile source as the production relay (scripts/setup-relay.sh).
-./target/debug/orbit-relay --listen 0.0.0.0:8080 \
+./target/debug/orbit-relay --listen 0.0.0.0:$RP \
   --tiles 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' \
   --geocode 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lon}&zoom=18' > smoke/relay.log 2>&1 &
 RELAY=$!
@@ -59,7 +61,7 @@ for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS; do adb 
 #    already filled in, so only a name is needed. Then wipe the app and do
 #    the manual setup below as well.
 seen0() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null; grep -q "$1" smoke/ui.xml; }
-timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "orbit://relay/10.0.2.2:8080" app.orbit || fail "setup link did not open Orbit"
+timeout 60 adb shell am start -W -a android.intent.action.VIEW -d "orbit://relay/10.0.2.2:$RP" app.orbit || fail "setup link did not open Orbit"
 sleep 8
 adb exec-out screencap -p > smoke/0-setup-link.png
 seen0 "Relay set from your link" || fail "setup link did not fill in the relay"
@@ -84,7 +86,7 @@ print(f'{(int(m[1])+int(m[3]))//2} {(int(m[2])+int(m[4]))//2}' if m else '')")
 adb shell input tap $b
 sleep 10
 adb shell "run-as app.orbit cat shared_prefs/orbit.xml" > smoke/prefs0.xml
-grep -q '>http://10.0.2.2:8080<' smoke/prefs0.xml && grep -q '>Link User<' smoke/prefs0.xml || fail "link setup not saved: $(cat smoke/prefs0.xml)"
+grep -q ">http://10.0.2.2:$RP<" smoke/prefs0.xml && grep -q '>Link User<' smoke/prefs0.xml || fail "link setup not saved: $(cat smoke/prefs0.xml)"
 adb exec-out screencap -p > smoke/0b-after-link-setup.png
 adb shell pm clear app.orbit
 for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS; do adb shell pm grant app.orbit android.permission.$p; done
@@ -126,7 +128,7 @@ adb shell input keyevent KEYCODE_BACK   # close the keyboard
 sleep 1
 tap "Relay address (http://…onion)"
 adb shell input keyevent KEYCODE_MOVE_END
-typein "http://HTTP://10.0.2.2:8080/"
+typein "http://HTTP://10.0.2.2:$RP/"
 sleep 1
 adb exec-out screencap -p > smoke/1b-setup-filled.png
 adb shell input keyevent KEYCODE_BACK   # close the keyboard
@@ -134,7 +136,7 @@ sleep 1
 tap "Continue"
 sleep 15
 adb shell "run-as app.orbit cat shared_prefs/orbit.xml" > smoke/prefs.xml
-grep -q '>http://10.0.2.2:8080<' smoke/prefs.xml || fail "relay address not normalised: $(cat smoke/prefs.xml)"
+grep -q ">http://10.0.2.2:$RP<" smoke/prefs.xml || fail "relay address not normalised: $(cat smoke/prefs.xml)"
 adb emu geo fix -122.4184 37.7759
 sleep 10
 adb exec-out screencap -p > smoke/2-main.png
@@ -255,7 +257,7 @@ adb exec-out screencap -p > smoke/5b-recenter.png
 # 8. A friend in the circle (a scripted second phone on the same relay):
 #    join their circle by invite, see them drive, see their trip on the map,
 #    get their crash alert with the live "unresponsive" timer.
-FRIEND="./target/debug/examples/friend smoke/friend http://127.0.0.1:8080"
+FRIEND="./target/debug/examples/friend smoke/friend http://127.0.0.1:$RP"
 INV=$($FRIEND create "Road trip" "+14155550111") || fail "friend could not create a circle"
 front
 tap "Invite"
