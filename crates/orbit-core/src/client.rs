@@ -949,6 +949,13 @@ impl OrbitClient {
         crate::updates::download(&*self.transport, &info, &path)
     }
 
+    /// Port of a local proxy (127.0.0.1) that sends HTTPS through Tor. The
+    /// offline map engine downloads its maps through it, so map servers never
+    /// see the phone's IP address and DNS lookups stay inside Tor.
+    pub fn map_proxy_port(&self) -> Result<u16, OrbitError> {
+        self.transport.map_proxy()
+    }
+
     pub fn set_network_active(&self, active: bool) {
         self.foreground.store(active, std::sync::atomic::Ordering::Relaxed);
         self.transport.set_active(active);

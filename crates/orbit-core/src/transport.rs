@@ -67,6 +67,36 @@ pub trait Transport: Send + Sync {
     }
     /// Hint that the app went to background/foreground.
     fn set_active(&self, _active: bool) {}
+    /// Start (once) a local HTTPS proxy whose connections go out over Tor,
+    /// for the offline map engine's downloads. Returns its port on 127.0.0.1.
+    fn map_proxy(&self) -> Result<u16, OrbitError> {
+        Err(OrbitError::Network("not supported by this transport".into()))
+    }
+}
+
+/// Reads an HTTP CONNECT request head (`CONNECT host:443 HTTP/1.1 ... \r\n\r\n`)
+/// and returns the host. Only port 443 is allowed: the proxy carries the map
+/// engine's HTTPS downloads and nothing else.
+pub(crate) fn parse_connect(head: &[u8]) -> Result<String, &'static str> {
+    let text = std::str::from_utf8(head).map_err(|_| "not text")?;
+    let line = text.lines().next().ok_or("empty")?;
+    let mut parts = line.split(' ');
+    if parts.next() != Some("CONNECT") {
+        return Err("only CONNECT");
+    }
+    let target = parts.next().ok_or("no target")?;
+    let (host, port) = target.rsplit_once(':').ok_or("no port")?;
+    if port != "443" {
+        return Err("only port 443");
+    }
+    let ok = !host.is_empty()
+        && host.len() <= 253
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && !host.ends_with(".onion");
+    if !ok {
+        return Err("bad host");
+    }
+    Ok(host.to_ascii_lowercase())
 }
 
 /// In-process relay, for tests and the demo.
@@ -320,6 +350,8 @@ mod tor {
         port: u16,
         /// Open streams to the relay, kept for reuse by the next tile batch.
         idle: std::sync::Mutex<Vec<(arti_client::DataStream, std::time::Instant)>>,
+        /// Port of the map download proxy, once started.
+        proxy: std::sync::Mutex<Option<u16>>,
     }
 
     /// Kept-open streams are dropped after this long unused, and at most this many are kept.
@@ -407,7 +439,7 @@ mod tor {
                     .create_unbootstrapped()
             })
             .map_err(|e| OrbitError::Network(e.to_string()))?;
-            Ok(Self { rt, client, host, port, idle: std::sync::Mutex::new(Vec::new()) })
+            Ok(Self { rt, client, host, port, idle: std::sync::Mutex::new(Vec::new()), proxy: std::sync::Mutex::new(None) })
         }
     }
 
@@ -583,12 +615,81 @@ mod tor {
             let _guard = self.rt.enter();
             self.client.set_dormant(if active { DormantMode::Normal } else { DormantMode::Soft });
         }
+
+        fn map_proxy(&self) -> Result<u16, OrbitError> {
+            let mut started = self.proxy.lock().unwrap();
+            if let Some(p) = *started {
+                return Ok(p);
+            }
+            let listener = self.rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))?;
+            let port = listener.local_addr()?.port();
+            let client = self.client.clone();
+            self.rt.spawn(async move {
+                loop {
+                    let Ok((sock, peer)) = listener.accept().await else {
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                        continue;
+                    };
+                    if !peer.ip().is_loopback() {
+                        continue;
+                    }
+                    let client = client.clone();
+                    tokio::spawn(async move {
+                        let _ = proxy_one(client, sock).await;
+                    });
+                }
+            });
+            *started = Some(port);
+            Ok(port)
+        }
+    }
+
+    /// One proxied connection: read the CONNECT head, open a Tor stream to
+    /// the host (the exit resolves the name, so DNS never leaves Tor either),
+    /// answer 200 and copy bytes both ways. TLS runs end to end inside.
+    async fn proxy_one(client: std::sync::Arc<TorClient<tor_rtcompat::PreferredRuntime>>, mut sock: tokio::net::TcpStream) -> std::io::Result<()> {
+        let mut head = Vec::with_capacity(512);
+        let mut b = [0u8; 512];
+        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = tokio::time::timeout(std::time::Duration::from_secs(10), sock.read(&mut b)).await.map_err(|_| std::io::ErrorKind::TimedOut)??;
+            if n == 0 || head.len() > 8192 {
+                return Ok(());
+            }
+            head.extend_from_slice(&b[..n]);
+        }
+        let host = match parse_connect(&head) {
+            Ok(h) => h,
+            Err(_) => {
+                sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n").await?;
+                return Ok(());
+            }
+        };
+        let open = tokio::time::timeout(std::time::Duration::from_secs(90), client.connect((host.as_str(), 443))).await;
+        let mut tor = match open {
+            Ok(Ok(s)) => s,
+            _ => {
+                sock.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n").await?;
+                return Ok(());
+            }
+        };
+        sock.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await?;
+        tokio::io::copy_bidirectional(&mut sock, &mut tor).await?;
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn map_proxy_connect_only() {
+        assert_eq!(parse_connect(b"CONNECT cdn-us-1.comaps.app:443 HTTP/1.1\r\nHost: x\r\n\r\n"), Ok("cdn-us-1.comaps.app".into()));
+        assert!(parse_connect(b"CONNECT example.com:80 HTTP/1.1\r\n\r\n").is_err());
+        assert!(parse_connect(b"GET http://example.com/ HTTP/1.1\r\n\r\n").is_err());
+        assert!(parse_connect(b"CONNECT abc.onion:443 HTTP/1.1\r\n\r\n").is_err());
+        assert!(parse_connect(b"CONNECT a b:443 HTTP/1.1\r\n\r\n").is_err());
+    }
 
     #[test]
     fn http_codec() {

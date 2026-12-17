@@ -30,7 +30,7 @@ base64 = "0.22"
 zeroize = { version = "1", features = ["derive"] }
 uniffi = { workspace = true, optional = true }
 arti-client = { version = "0.49", optional = true, default-features = false, features = ["tokio", "rustls", "onion-service-client", "compression", "static-sqlite"] }
-tokio = { workspace = true, optional = true, features = ["rt-multi-thread", "io-util", "time", "sync"] }
+tokio = { workspace = true, optional = true, features = ["rt-multi-thread", "io-util", "time", "sync", "net"] }
 # Arti needs a TLS crypto backend chosen by the app; ring is small and builds everywhere.
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
 # HTTPS inside Tor, for app updates from GitHub releases.

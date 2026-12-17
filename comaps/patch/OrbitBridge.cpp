@@ -61,7 +61,7 @@ JNIEXPORT void JNICALL Java_app_organicmaps_sdk_OrbitBridge_nativeShowRect(JNIEn
                                                                            jint maxZoom, jboolean animate)
 {
   m2::RectD r(mercator::FromLatLon(south, west), mercator::FromLatLon(north, east));
-  frm()->ShowRect(r, maxZoom, animate, true /* useVisibleViewport */);
+  frm()->ShowRect(r, maxZoom, animate, false /* useVisibleViewport */);
 }
 
 // static native void nativeSetCenter(double lat, double lon, int zoom, boolean animate);
