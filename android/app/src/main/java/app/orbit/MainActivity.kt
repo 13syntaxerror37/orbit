@@ -697,7 +697,7 @@ class MainActivity : ComponentActivity() {
         GlassChip(Modifier.semantics { contentDescription = "Circles" }, onClick = onClick) {
             Icon(Icons.Filled.Person, null, Modifier.size(16.dp), tint = Orbit.c.ink2)
             Spacer(Modifier.width(6.dp))
-            Text(name, style = OrbitType.chip, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
+            Text(name, style = OrbitType.chip, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 110.dp))
             count?.let { Text(" · $it", style = OrbitType.chip, color = Orbit.c.ink2) }
             Text("  ▾", color = Orbit.c.ink3, style = OrbitType.chip)
         }
@@ -714,7 +714,7 @@ class MainActivity : ComponentActivity() {
             Row(Modifier.padding(horizontal = 13.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White.copy(alpha = if (paused) 0.6f else 1f)))
                 Spacer(Modifier.width(7.dp))
-                Text(when { paused -> "Paused · Resume"; off -> "Location off"; else -> "Sharing · Pause" }, color = Color.White, style = OrbitType.accessory)
+                Text(when { paused -> "Paused · Resume"; off -> "Location off"; else -> "Sharing · Pause" }, color = Color.White, style = OrbitType.accessory, maxLines = 1, softWrap = false)
             }
         }
     }
