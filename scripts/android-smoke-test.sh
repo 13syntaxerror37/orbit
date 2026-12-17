@@ -466,8 +466,9 @@ if [ -n "$p" ]; then
   seen "SOS ACTIVE" || fail "SOS screen not shown"
   q=$(at "Stop SOS, hold to cancel")
   [ -n "$q" ] || fail "no STOP button"
-  adb shell input swipe $q $q 900 &
-  sleep 0.7; adb exec-out screencap -p > smoke/d-13-sos-holding.png; wait; sleep 1
+  adb shell input swipe $q $q 900 & HOLDING=$!
+  sleep 0.7; adb exec-out screencap -p > smoke/d-13-sos-holding.png
+  wait $HOLDING; sleep 1   # only this swipe: the relays also run in the background
   seen "SOS ACTIVE" || fail "a short hold cancelled SOS"
   adb shell input swipe $q $q 2600; sleep 4
   seen "SOS ACTIVE" && fail "holding STOP did not cancel SOS"
