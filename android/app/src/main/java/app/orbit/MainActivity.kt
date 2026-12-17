@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.getBooleanExtra("orbit_map_bench", false)) { lifecycleScope.launch { MapBench.run() }; return }
         // A setup or invite link tapped while Orbit is open: handle it like a fresh launch.
         val d = intent.data?.toString() ?: return
         if (d.startsWith("orbit1:") || relayFromLink(d) != null) { setIntent(intent); recreate() }
@@ -324,6 +325,14 @@ class MainActivity : ComponentActivity() {
                             Text("Fix in Settings", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
+                }
+                val bench by MapBench.result.collectAsState()
+                bench?.let { text ->
+                    Surface(
+                        onClick = { MapBench.result.value = null },
+                        shape = RoundedCornerShape(16.dp), color = Color(0xEE263238),
+                        modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                    ) { Text(text, Modifier.padding(12.dp), color = Color.White, style = MaterialTheme.typography.bodySmall) }
                 }
                 val shown by noticeText.collectAsState()
                 shown?.let { (_, text) ->
@@ -628,7 +637,7 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 val provider = MapTileProviderArray(TorTileProvider.SOURCE, null, arrayOf<MapTileModuleProviderBase>(TorTileProvider()))
-                MapView(ctx, provider).apply {
+                MapView(ctx, provider).also { MapBench.map = it }.apply {
                     setMultiTouchControls(true)
                     zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
                     isTilesScaledToDpi = true

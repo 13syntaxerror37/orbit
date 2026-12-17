@@ -400,6 +400,22 @@ if [ -n "${ORBIT_ONION:-}" ]; then
   adb exec-out screencap -p > smoke/7-map-tor.png
   seen "Map tiles aren" && fail "tile hint shown although tiles load over Tor"
   echo "tiles over Tor: $(tiles)"
+
+  # 7b. Map speed test over Tor, from an empty tile cache: zoom and pan like
+  #     a person and time each step until the screen is sharp. Report only.
+  adb shell am force-stop app.orbit
+  adb shell "run-as app.orbit rm -rf files/tiles"
+  adb logcat -c
+  front
+  wait_for 120 has_tiles || true
+  sleep 3
+  adb shell am start -n app.orbit/.MainActivity -f 0x20000000 --ez orbit_map_bench true >/dev/null
+  for _ in $(seq 1 60); do adb logcat -d -s OrbitBench | grep -q "DONE" && break; sleep 10; done
+  adb exec-out screencap -p > smoke/7b-map-speed.png
+  echo "=== MAP SPEED OVER TOR (cold cache) ==="
+  adb logcat -d -s OrbitBench | grep -E "START|STEP|DONE" | sed 's/.*OrbitBench: //' | tee smoke/map-speed.txt
+  adb logcat -d -s OrbitTiles | tail -5
+  echo "======================================="
 fi
 
 # 10. Location not allowed: a "Fix in Settings" banner opens Orbit's settings page.
