@@ -1,0 +1,46 @@
+name: Create signing key
+
+# Run once, after adding the repository secret ORBIT_SIGNING_PASSWORD. Makes
+# the key every Orbit APK is signed with, so updates install over the old app.
+# It is stored encrypted on the "signing-key" release. Never delete that
+# release or lose the password: without both, everyone has to reinstall.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: signing-key
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ORBIT_SIGNING_PASSWORD: ${{ secrets.ORBIT_SIGNING_PASSWORD }}
+    steps:
+      - name: Check
+        run: |
+          # The encrypted key is public, so the password has to be strong.
+          if [ "${#ORBIT_SIGNING_PASSWORD}" -lt 24 ]; then
+            echo "::error::Add a repository secret ORBIT_SIGNING_PASSWORD of at least 24 random characters first."; exit 1
+          fi
+          # List (not view) the releases, so a network error can't look like "none".
+          if gh release list --limit 1000 --json tagName --jq '.[].tagName' > tags.txt; then :; else exit 1; fi
+          if grep -qx signing-key tags.txt; then
+            echo "::error::There already is a signing key. Replacing it would break updates on every phone."; exit 1
+          fi
+      - name: Create and store the key
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -storetype PKCS12 -keystore key.p12 -alias orbit -keyalg RSA -keysize 4096 \
+            -validity 18250 -dname "CN=Orbit" -storepass:env ORBIT_SIGNING_PASSWORD
+          openssl enc -aes-256-cbc -pbkdf2 -iter 1000000 -md sha256 -salt -pass env:ORBIT_SIGNING_PASSWORD \
+            -in key.p12 -out orbit-signing.p12.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 1000000 -md sha256 -pass env:ORBIT_SIGNING_PASSWORD \
+            -in orbit-signing.p12.enc | cmp - key.p12
+          gh release create signing-key orbit-signing.p12.enc --target "$GITHUB_SHA" --prerelease --title "Signing key (encrypted, do not delete)" \
+            --notes "The key Orbit's Android builds are signed with, encrypted with the ORBIT_SIGNING_PASSWORD secret. Deleting it means every phone has to reinstall Orbit."

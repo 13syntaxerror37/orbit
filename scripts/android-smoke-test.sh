@@ -4,13 +4,14 @@
 # Screenshots and logcat go to smoke/.
 set -uxo pipefail
 APK=$1
+NEXT=${2:-}   # the same app with a higher version number, to test updating
 mkdir -p smoke
 # Same tile source as the production relay (scripts/setup-relay.sh).
 ./target/debug/orbit-relay --listen 0.0.0.0:8080 \
   --tiles 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' \
   --geocode 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lon}&zoom=18' > smoke/relay.log 2>&1 &
 RELAY=$!
-fail() { echo "SMOKE TEST FAILED: $1"; adb logcat -d > smoke/logcat.txt; grep -A25 "FATAL EXCEPTION" smoke/logcat.txt | head -60; kill $RELAY; exit 1; }
+fail() { echo "SMOKE TEST FAILED: $1"; adb logcat -d > smoke/logcat.txt; grep -A25 "FATAL EXCEPTION" smoke/logcat.txt | head -60; kill $RELAY ${UPDATES:-}; exit 1; }
 
 # typein <text>: type into the focused field and check it arrived. `input text`
 # can lose characters on a busy emulator (a cold keyboard drops all of them,
@@ -203,18 +204,22 @@ wait_for() { # wait_for <seconds> <command...>: retry every 10 s
 }
 has_tiles() { [ "$(tiles)" -gt 0 ] 2>/dev/null; }
 front() { timeout 60 adb shell am start -W -n app.orbit/.MainActivity >/dev/null; sleep 3; }
-# Switch relay through Safety > Relay server, the way a person would.
-use_relay() {
+# Open the Safety sheet. A tap can be lost while another sheet is closing.
+open_safety() {
   front
   read -r W H < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')
   # A friend's crash alert (step 8) pulls the member list up over the top bar;
   # drag it back down so the Safety button can be tapped.
   for _ in 1 2 3; do
     tapdesc "Safety"
-    seen "Crash detection" && break
+    seen "Crash detection" && return 0
     adb shell input swipe $((W / 2)) $((H * 12 / 100)) $((W / 2)) $((H * 90 / 100)) 400; sleep 2
   done
   seen "Crash detection" || fail "safety sheet did not open"
+}
+# Switch relay through Safety > Relay server, the way a person would.
+use_relay() {
+  open_safety
   for _ in 1 2 3 4; do adb shell input swipe $((W / 2)) $((H * 85 / 100)) $((W / 2)) $((H * 25 / 100)) 300; sleep 1; done
   adb exec-out screencap -p > smoke/relay-field.png
   tap "Relay address"
@@ -375,6 +380,46 @@ seen " mi · " || seen " km · " || fail "own trip not listed"
 adb shell input keyevent KEYCODE_BACK
 sleep 2
 $FRIEND ok
+
+# 11. Update from inside the app: a newer build is found, downloaded and
+#     installed, and the circle is still there afterwards.
+if [ -n "$NEXT" ]; then
+  vcode() { adb shell dumpsys package app.orbit | grep -m1 -oE "versionCode=[0-9]+" | cut -d= -f2; }
+  OLD=$(vcode)
+  rm -rf smoke/updates && mkdir -p smoke/updates && cp "$NEXT" smoke/updates/orbit-next.apk
+  bash "$(dirname "$0")/version-json.sh" smoke/updates/orbit-next.apk $((OLD + 1)) > smoke/updates/version.json
+  python3 -m http.server 8099 --bind 0.0.0.0 --directory smoke/updates > smoke/updates.log 2>&1 &
+  UPDATES=$!
+  adb shell appops set app.orbit REQUEST_INSTALL_PACKAGES allow
+  open_safety
+  for _ in 1 2 3 4 5 6; do
+    seen "Check for updates" && break
+    adb shell input swipe $((W / 2)) $((H * 80 / 100)) $((W / 2)) $((H * 50 / 100)) 400; sleep 1
+  done
+  seen "App version 0.1.$OLD" || fail "app version not shown"
+  tap "Check for updates"
+  wait_for 30 seen "Update now" || { cat smoke/updates.log; adb exec-out screencap -p > smoke/11-no-update.png; fail "newer build not offered"; }
+  adb exec-out screencap -p > smoke/11-update-offered.png
+  tap "Update now"
+  for _ in $(seq 1 40); do
+    [ "$(vcode)" = "$((OLD + 1))" ] && break
+    # Android may still want its own "update this app?" confirmed.
+    if seen 'package="com.[a-z.]*packageinstaller"'; then
+      adb exec-out screencap -p > smoke/11-android-asks.png
+      grep -q 'text="Update"' smoke/ui.xml && tap "Update"
+    fi
+    sleep 3
+  done
+  [ "$(vcode)" = "$((OLD + 1))" ] || { adb exec-out screencap -p > smoke/11-not-installed.png; adb logcat -d | grep -iE "orbit|PackageInstaller" | tail -40; fail "update was not installed"; }
+  kill $UPDATES
+  rm -rf smoke/updates
+  sleep 5
+  adb shell dumpsys notification | grep -q "Orbit was updated" || fail "no notification after the update"
+  front
+  wait_for 30 seen "Smoke Test (you)" || { adb exec-out screencap -p > smoke/11-data-lost.png; fail "circle gone after the update"; }
+  adb exec-out screencap -p > smoke/11-updated.png
+  echo "updated in place: $OLD -> $(vcode)"
+fi
 
 # 6. A relay with no tiles (the deployed Oracle relay as it is today) must
 #    show the "Map tiles aren't loading" message, not a silent blank grid.

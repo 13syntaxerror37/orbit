@@ -924,6 +924,18 @@ impl OrbitClient {
         self.trim_tile_cache(TILE_CACHE_MAX_FILES);
     }
 
+    /// Android: the published test build, if it is newer than `current`
+    /// (the installed versionCode). Asked over Tor.
+    pub fn check_update(&self, current: u64) -> Result<Option<crate::updates::UpdateInfo>, OrbitError> {
+        crate::updates::check(&*self.transport, current)
+    }
+
+    /// Download an update to `path` over Tor and verify its checksum. Progress
+    /// is the size of `path` + ".part". Takes a minute or so; blocks.
+    pub fn download_update(&self, info: crate::updates::UpdateInfo, path: String) -> Result<(), OrbitError> {
+        crate::updates::download(&*self.transport, &info, &path)
+    }
+
     pub fn set_network_active(&self, active: bool) {
         self.foreground.store(active, std::sync::atomic::Ordering::Relaxed);
         self.transport.set_active(active);

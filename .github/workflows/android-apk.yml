@@ -47,17 +47,43 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      # The second APK is the same app with a higher version number: the
+      # emulator test updates to it from inside the app.
       - name: Build debug APK
         working-directory: android
-        run: gradle assembleDebug --stacktrace
+        env:
+          ORBIT_UPDATES: ${{ secrets.ORBIT_SIGNING_PASSWORD != '' && '1' || '0' }}
+        run: |
+          out=app/build/outputs/apk/debug/app-debug.apk
+          ORBIT_VERSION_CODE=$((GITHUB_RUN_NUMBER + 1)) gradle assembleDebug --stacktrace && cp $out ../orbit-next.apk
+          ORBIT_VERSION_CODE=$GITHUB_RUN_NUMBER gradle assembleDebug --stacktrace && cp $out ../orbit-test.apk
 
-      - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk orbit-test.apk
+      # Without the secret the APK keeps this runner's throwaway debug key and
+      # doesn't offer updates.
+      - name: Sign with Orbit's permanent key
+        env:
+          ORBIT_SIGNING_PASSWORD: ${{ secrets.ORBIT_SIGNING_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$ORBIT_SIGNING_PASSWORD" ]; then
+            scripts/sign-apk.sh orbit-test.apk orbit-next.apk
+            scripts/version-json.sh orbit-test.apk "$GITHUB_RUN_NUMBER" > version.json
+          else
+            echo "::warning::ORBIT_SIGNING_PASSWORD is not set: this APK can't update an installed Orbit."
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-test-apk
-          path: orbit-test.apk
+          path: |
+            orbit-test.apk
+            version.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-next-apk
+          path: orbit-next.apk
+          retention-days: 3
 
   # Separate job on a fresh runner: the Rust Android build uses most of the
   # first runner's disk, and the emulator image needs several GB.
@@ -71,6 +97,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: orbit-test-apk
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-next-apk
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -103,7 +133,7 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: scripts/android-smoke-test.sh orbit-test.apk
+          script: scripts/android-smoke-test.sh orbit-test.apk orbit-next.apk
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -149,6 +179,10 @@ jobs:
           prerelease: true
           body: |
             Debug-signed test APK built from ${{ github.sha }}, which passed the emulator smoke test.
+            Already have Orbit? Open it and tap Update.
             Install on Android 8+ (allow "Install unknown apps"). On first launch enter your name
             and your relay's onion address; see scripts/run-relay-onion.md.
-          files: orbit-test.apk
+          # version.json is what the app's own update check reads.
+          files: |
+            orbit-test.apk
+            version.json

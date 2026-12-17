@@ -267,6 +267,8 @@ fun SafetySheet(close: () -> Unit) {
                 }) { Text("Allow the crash alert to show over the lock screen") }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            UpdateSection()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Text("Relay server", fontWeight = FontWeight.SemiBold)
             Text("The .onion address of your relay. Everyone in a circle must use the same one. Changing it restarts Orbit.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

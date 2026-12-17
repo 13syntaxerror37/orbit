@@ -11,7 +11,7 @@ crate-type = ["lib", "staticlib", "cdylib"]
 [features]
 default = ["tor", "ffi"]
 # Tor transport via Arti (pure-Rust Tor). Turn off for unit tests / offline builds.
-tor = ["dep:arti-client", "dep:tor-rtcompat", "dep:tokio", "dep:rustls"]
+tor = ["dep:arti-client", "dep:tor-rtcompat", "dep:tokio", "dep:rustls", "dep:tokio-rustls", "dep:webpki-roots"]
 # UniFFI bindings for Kotlin (Android) and Swift (iOS).
 ffi = ["dep:uniffi"]
 
@@ -33,6 +33,9 @@ arti-client = { version = "0.49", optional = true, default-features = false, fea
 tokio = { workspace = true, optional = true, features = ["rt-multi-thread", "io-util", "time", "sync"] }
 # Arti needs a TLS crypto backend chosen by the app; ring is small and builds everywhere.
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+# HTTPS inside Tor, for app updates from GitHub releases.
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["ring", "tls12"] }
+webpki-roots = { version = "1", optional = true }
 tor-rtcompat = { version = "0.49", optional = true, default-features = false, features = ["tokio", "rustls"] }
 
 [build-dependencies]

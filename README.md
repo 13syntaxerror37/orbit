@@ -79,6 +79,11 @@ Android (needs the NDK and `cargo install cargo-ndk`). Every push to `main` also
 scripts/build-android.sh && cd android && ./gradlew assembleDebug
 ```
 
+Android updates: Orbit looks for a newer **test-build** release over Tor when you open it and installs it
+when you tap Update (also under Safety → App version). This needs one permanent signing key, set up once:
+add a repository secret `ORBIT_SIGNING_PASSWORD` (24+ random characters, and keep a copy), then run the
+**Create signing key** workflow. Builds made before that have to be uninstalled once.
+
 iOS (macOS with Xcode, `brew install xcodegen`):
 ```sh
 scripts/build-ios.sh && cd ios && xcodegen && open Orbit.xcodeproj

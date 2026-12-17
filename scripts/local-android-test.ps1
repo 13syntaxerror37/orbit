@@ -38,7 +38,14 @@ if (-not $SkipBuild) {
     cargo build -p orbit-core
     cargo run -q -p uniffi-bindgen -- generate --library target/debug/orbit_core.dll --language kotlin --no-format --out-dir android/app/src/main/java
   } }
-  Step 'gradle assembleDebug' { Push-Location android; try { gradle assembleDebug --stacktrace } finally { Pop-Location } }
+  # Two builds, like CI: the app, and a higher version number to update to.
+  foreach ($v in @(@('102', 'orbit-next.apk'), @('101', 'orbit-test.apk'))) {
+    $env:ORBIT_VERSION_CODE = $v[0]
+    Step "gradle $($v[1])" {
+      Push-Location android; try { gradle assembleDebug --stacktrace } finally { Pop-Location }
+      if ($LASTEXITCODE -eq 0) { Copy-Item android\app\build\outputs\apk\debug\app-debug.apk $v[1] -Force }
+    }
+  }
   Step 'relay + friend' {
     cargo build -p orbit-relay
     cargo build -p orbit-core --example friend --no-default-features
@@ -86,7 +93,7 @@ Step 'smoke test' {
   # CI starts from a fresh emulator; a reused one still has the last run's app data.
   adb uninstall app.orbit *> $null; $global:LASTEXITCODE = 0
   $env:MSYS_NO_PATHCONV = '1'   # keep /sdcard/... paths as they are
-  & $bash -lc "cd '$($Repo -replace '\\','/')' && scripts/android-smoke-test.sh android/app/build/outputs/apk/debug/app-debug.apk 2>&1 | tee smoke-run.log; exit `${PIPESTATUS[0]}"
+  & $bash -lc "cd '$($Repo -replace '\\','/')' && scripts/android-smoke-test.sh orbit-test.apk orbit-next.apk 2>&1 | tee smoke-run.log; exit `${PIPESTATUS[0]}"
 }
 
 if (-not $KeepEmulator) { adb emu kill | Out-Null }

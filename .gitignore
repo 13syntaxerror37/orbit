@@ -9,3 +9,6 @@ ios/Frameworks/
 ios/*.xcodeproj
 smoke/
 smoke-run.log
+/orbit-test.apk
+/orbit-next.apk
+/version.json

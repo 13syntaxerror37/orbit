@@ -60,6 +60,11 @@ pub trait Transport: Send + Sync {
     fn get_many(&self, paths: &[String]) -> Vec<Result<Vec<u8>, OrbitError>> {
         paths.iter().map(|p| self.get(p)).collect()
     }
+    /// Download a file of the published app build (see updates.rs) into `out`,
+    /// at most `max` bytes. Returns its length.
+    fn fetch_update(&self, _file: &str, _max: u64, _out: &mut dyn std::io::Write) -> Result<u64, OrbitError> {
+        Err(OrbitError::Network("not supported by this transport".into()))
+    }
     /// Hint that the app went to background/foreground.
     fn set_active(&self, _active: bool) {}
 }
@@ -235,6 +240,18 @@ impl Transport for LoopbackTransport {
         self.roundtrip(&encode_http_get(&self.host, path))
     }
 
+    /// Emulator test: the "published" build is served on port 8099 of the same
+    /// loopback host as the relay.
+    fn fetch_update(&self, file: &str, max: u64, out: &mut dyn std::io::Write) -> Result<u64, OrbitError> {
+        let dev = Self { host: self.host.clone(), port: 8099, idle: Mutex::new(Vec::new()) };
+        let body = dev.roundtrip(&encode_http_get(&self.host, &format!("/{file}")))?;
+        if body.len() as u64 > max {
+            return Err(OrbitError::Network("update file is too large".into()));
+        }
+        out.write_all(&body)?;
+        Ok(body.len() as u64)
+    }
+
     /// Same keep-alive pipelining as over Tor, so tests exercise it.
     fn get_many(&self, paths: &[String]) -> Vec<Result<Vec<u8>, OrbitError>> {
         use std::io::{Read, Write};
@@ -291,6 +308,7 @@ pub use tor::TorTransport;
 #[cfg(feature = "tor")]
 mod tor {
     use super::*;
+    use crate::updates::{github_url, parse_head, RELEASE_HOST, RELEASE_PATH};
     use arti_client::config::TorClientConfigBuilder;
     use arti_client::{BootstrapBehavior, DormantMode, TorClient};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -415,6 +433,79 @@ mod tor {
         }
     }
 
+    /// A silent connection is given up after this long.
+    const STALL: std::time::Duration = std::time::Duration::from_secs(60);
+
+    impl TorTransport {
+        /// HTTPS GET through a Tor exit, following GitHub's redirect to the
+        /// file. TLS is checked against Mozilla's root list, so the exit relay
+        /// can neither read nor change anything.
+        async fn https_download(&self, mut url: String, max: u64, out: &mut dyn std::io::Write) -> Result<u64, OrbitError> {
+            let net = |e: &dyn std::fmt::Display| OrbitError::Network(e.to_string());
+            let stalled = || OrbitError::Network("timed out".into());
+            let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+            let tls = tokio_rustls::TlsConnector::from(std::sync::Arc::new(
+                rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth(),
+            ));
+            for _ in 0..4 {
+                let (host, path) = github_url(&url)?;
+                let name = rustls::pki_types::ServerName::try_from(host.clone()).map_err(|e| net(&e))?;
+                let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: orbit\r\nAccept: */*\r\nConnection: close\r\n\r\n");
+                let open = async {
+                    let tcp = self.client.connect((host.as_str(), 443)).await.map_err(|e| net(&e))?;
+                    let mut s = tls.connect(name, tcp).await.map_err(|e| net(&e))?;
+                    s.write_all(req.as_bytes()).await.map_err(|e| net(&e))?;
+                    s.flush().await.map_err(|e| net(&e))?;
+                    Ok::<_, OrbitError>(s)
+                };
+                // The first connection may also have to start Tor.
+                let mut s = tokio::time::timeout(std::time::Duration::from_secs(90), open).await.map_err(|_| stalled())??;
+                let mut buf = Vec::new();
+                let mut chunk = vec![0u8; 32 * 1024];
+                let (head, body) = loop {
+                    if let Some(h) = parse_head(&buf) {
+                        break h?;
+                    }
+                    if buf.len() > 64 * 1024 {
+                        return Err(OrbitError::Network("malformed response".into()));
+                    }
+                    let k = tokio::time::timeout(STALL, s.read(&mut chunk)).await.map_err(|_| stalled())?.map_err(|e| net(&e))?;
+                    if k == 0 {
+                        return Err(OrbitError::Network("no response".into()));
+                    }
+                    buf.extend_from_slice(&chunk[..k]);
+                };
+                match (head.status, head.location) {
+                    (301 | 302 | 303 | 307 | 308, Some(to)) => {
+                        url = to;
+                        continue;
+                    }
+                    (200, _) => {}
+                    (404, _) => return Err(OrbitError::NotFound("no published update".into())),
+                    (code, _) => return Err(OrbitError::Network(format!("update server returned {code}"))),
+                }
+                let len = head.len.ok_or_else(|| OrbitError::Network("update server sent no length".into()))?;
+                if len > max {
+                    return Err(OrbitError::Network("update file is too large".into()));
+                }
+                let first = &buf[body..];
+                let mut got = (first.len() as u64).min(len);
+                out.write_all(&first[..got as usize])?;
+                while got < len {
+                    let k = tokio::time::timeout(STALL, s.read(&mut chunk)).await.map_err(|_| stalled())?.map_err(|e| net(&e))?;
+                    if k == 0 {
+                        return Err(OrbitError::Network("the connection was cut off, please try again".into()));
+                    }
+                    let k = (k as u64).min(len - got) as usize;
+                    out.write_all(&chunk[..k])?;
+                    got += k as u64;
+                }
+                return Ok(len);
+            }
+            Err(OrbitError::Network("too many redirects".into()))
+        }
+    }
+
     impl Transport for TorTransport {
         fn sync(&self, req: &SyncRequest) -> Result<SyncResponse, OrbitError> {
             let body = postcard::to_allocvec(req).map_err(|e| OrbitError::Invalid(e.to_string()))?;
@@ -477,6 +568,10 @@ mod tor {
                 out.push(Err(OrbitError::Network(why.into())));
             }
             out
+        }
+
+        fn fetch_update(&self, file: &str, max: u64, out: &mut dyn std::io::Write) -> Result<u64, OrbitError> {
+            self.rt.block_on(self.https_download(format!("https://{RELEASE_HOST}{RELEASE_PATH}{file}"), max, out))
         }
 
         fn set_active(&self, active: bool) {

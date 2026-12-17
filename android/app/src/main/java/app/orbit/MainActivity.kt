@@ -137,6 +137,7 @@ class MainActivity : ComponentActivity() {
             ContextCompat.startForegroundService(this, Intent(this, LocationService::class.java))
         }
         CrashGuard.refresh(this)
+        Updater.onAppOpened(this)
         io { app.client.setNetworkActive(true); app.events.publish(this, app.client.sync(now())) }
         // Only while Orbit is open: load the map around you ahead of time
         // (skipped when already cached, so repeat opens cost nothing).
@@ -347,6 +348,10 @@ class MainActivity : ComponentActivity() {
                         Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = Color.White, fontWeight = FontWeight.Medium)
                     }
                 }
+                UpdateBanner(
+                    Modifier.align(Alignment.TopCenter).statusBarsPadding()
+                        .padding(top = (if (problem != null) 136.dp else 64.dp) + (if (shown != null) 60.dp else 0.dp), start = 16.dp, end = 16.dp),
+                )
                 if (tilesBroken) {
                     Surface(
                         onClick = { sheet = "safety" },

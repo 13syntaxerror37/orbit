@@ -13,6 +13,7 @@ pub mod scheduler;
 mod tiles;
 pub mod transport;
 pub mod trips;
+mod updates;
 pub mod wire;
 
 pub use client::OrbitClient;
@@ -20,6 +21,7 @@ pub use crash::{AccelSample, CrashIncident, CrashPhase, CrashTick, MemberCrash};
 pub use error::OrbitError;
 pub use model::*;
 pub use trips::{Trip, TripPoint};
+pub use updates::UpdateInfo;
 pub use scheduler::{policy_for, Accuracy, DeviceContext, LocationPolicy};
 
 #[cfg(feature = "ffi")]
