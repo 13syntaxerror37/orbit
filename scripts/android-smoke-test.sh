@@ -413,8 +413,9 @@ if [ -n "$NEXT" ]; then
   [ "$(vcode)" = "$((OLD + 1))" ] || { adb exec-out screencap -p > smoke/11-not-installed.png; adb logcat -d | grep -iE "orbit|PackageInstaller" | tail -40; fail "update was not installed"; }
   kill $UPDATES
   rm -rf smoke/updates
-  sleep 5
-  adb shell dumpsys notification | grep -q "Orbit was updated" || fail "no notification after the update"
+  # --noredact: without it Android leaves the notification's text out.
+  told() { [ "$(adb shell dumpsys notification --noredact | grep -c "Orbit was updated")" -gt 0 ]; }
+  wait_for 30 told || fail "no notification after the update"
   front
   wait_for 30 seen "Smoke Test (you)" || { adb exec-out screencap -p > smoke/11-data-lost.png; fail "circle gone after the update"; }
   adb exec-out screencap -p > smoke/11-updated.png

@@ -3,8 +3,11 @@
 #   .\scripts\local-android-test.ps1            # build everything, boot emulator, run smoke test
 #   .\scripts\local-android-test.ps1 -SkipBuild # reuse the last APK/relay/friend
 #   .\scripts\local-android-test.ps1 -SkipRust  # Kotlin-only change: reuse the .so files, run gradle
+#   .\scripts\local-android-test.ps1 -Port 5596 # emulator port (even); a busy one moves on to the next
+# Other projects run emulators on this PC too: this only ever talks to the emulator it
+# started itself (or one of ours kept with -KeepEmulator), by its serial.
 #   .\scripts\local-android-test.ps1 -Avd orbit-ci-small   # 320x640 @160 dpi, like the CI emulator
-param([switch]$SkipBuild, [switch]$SkipRust, [switch]$KeepEmulator, [string]$Avd = 'orbit-api34')
+param([switch]$SkipBuild, [switch]$SkipRust, [switch]$KeepEmulator, [string]$Avd = 'orbit-api34', [int]$Port = 5594)
 # 'Continue': in Windows PowerShell 5.1, 'Stop' turns any stderr line of a native tool
 # (cargo prints progress there) into a fatal error. Steps check $LASTEXITCODE instead.
 $ErrorActionPreference = 'Continue'
@@ -66,17 +69,27 @@ if (-not (Test-Path "$env:ANDROID_AVD_HOME\$avd.ini")) {
   }
 }
 function Get-Booted { $o = & cmd /c "adb shell getprop sys.boot_completed 2>nul"; return ("$o".Trim() -eq '1') }
+$script:started = $false
 Step 'boot emulator' {
-  adb start-server *> $null
-  if (Get-Booted) {
-    $running = ((& cmd /c "adb emu avd name 2>nul") | Select-Object -First 1).Trim()
-    if ($running -ne $avd) { Write-Host "stopping $running to start $avd"; adb emu kill | Out-Null; Start-Sleep 8 }
+  cmd /c "adb start-server >nul 2>nul"
+  # Every adb call below, and in the smoke test, goes to this one emulator.
+  function Test-Busy($p) { [bool](Get-NetTCPConnection -State Listen -LocalPort $p, ($p + 1) -ErrorAction SilentlyContinue) }
+  $reuse = $false
+  for ($p = $Port; $p -le 5680; $p += 2) {
+    $env:ANDROID_SERIAL = "emulator-$p"
+    if (-not (Test-Busy $p)) { break }
+    $name = "$((& cmd /c "adb emu avd name 2>nul") | Select-Object -First 1)".Trim()
+    if ($name -eq $avd -and (Get-Booted)) { $reuse = $true; break }
+    Write-Host "port $p is in use, leaving it alone"
   }
-  if (Get-Booted) { Write-Host "reusing the running emulator ($avd)" }
+  if ($p -gt 5680) { throw 'no free emulator port' }
+  if ($reuse) { Write-Host "reusing our emulator ($avd, $env:ANDROID_SERIAL)" }
   else {
+    Write-Host "starting $avd as $env:ANDROID_SERIAL"
     # Visible window so the run can be watched; emulator temp files go to D:.
     $script:emu = Start-Process emulator -PassThru -RedirectStandardOutput "$D\emulator.log" -RedirectStandardError "$D\emulator.err.log" `
-      -ArgumentList "-avd $avd -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none"
+      -ArgumentList "-avd $avd -port $p -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none"
+    $script:started = $true
     $deadline = (Get-Date).AddMinutes(5)
     while (-not (Get-Booted)) {
       if ($script:emu.HasExited) { throw "emulator exited ($($script:emu.ExitCode)); see $D\emulator.log" }
@@ -96,6 +109,6 @@ Step 'smoke test' {
   & $bash -lc "cd '$($Repo -replace '\\','/')' && scripts/android-smoke-test.sh orbit-test.apk orbit-next.apk 2>&1 | tee smoke-run.log; exit `${PIPESTATUS[0]}"
 }
 
-if (-not $KeepEmulator) { adb emu kill | Out-Null }
+if ($script:started -and -not $KeepEmulator) { adb emu kill | Out-Null }
 $timing.GetEnumerator() | ForEach-Object { '{0,-22} {1,5}s' -f $_.Key, $_.Value }
 Get-ChildItem smoke\*.png | Select-Object -ExpandProperty FullName
