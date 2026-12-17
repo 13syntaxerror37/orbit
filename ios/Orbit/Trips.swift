@@ -163,6 +163,7 @@ extension Notification.Name {
 ///   -ciJoin <invite>          join a circle on launch
 ///   -ciReport 1               write Documents/ci-report.json every 3 s
 ///   -ciOpenTrips "Circle|Name" open someone's trips after 45 s
+///   -ciPage <settings|privacy|circles|invite|pause> open that page after 6 s
 ///   -ciDrive <seconds>        after 20 s, feed a northbound drive (13 m/s, a
 ///                             fix every 2 s) through the normal location
 ///                             callback. GitHub's simulators ignore repeated
@@ -184,6 +185,12 @@ enum CIHarness {
                     try? await Task.sleep(for: .seconds(45))
                     NotificationCenter.default.post(name: .orbitCIOpenTrips, object: (parts[0], parts[1]))
                 }
+            }
+        }
+        if let p = d.string(forKey: "ciPage"), !p.isEmpty {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(6))
+                NotificationCenter.default.post(name: .orbitCIPage, object: p)
             }
         }
         let drive = d.integer(forKey: "ciDrive")

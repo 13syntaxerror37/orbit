@@ -149,6 +149,24 @@ jobs:
           print("iOS end-to-end checks passed")
           PY
 
+      - name: Screenshots of the settings, privacy, circles, invite and pause pages
+        run: |
+          DEV=$(xcrun simctl list devices booted -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for v in d.values() for x in v))")
+          APP=$(find ios/build/Build/Products -name 'Orbit.app' -maxdepth 3 | head -1)
+          BID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
+          for p in settings privacy circles invite pause; do
+            xcrun simctl terminate "$DEV" "$BID" || true
+            xcrun simctl launch "$DEV" "$BID" -ciPage "$p"
+            sleep 12
+            xcrun simctl io "$DEV" screenshot "ios-5-$p.png"
+            xcrun simctl spawn "$DEV" launchctl list | grep -i "$BID" || { echo "APP CRASHED ON $p"; exit 1; }
+          done
+          xcrun simctl ui "$DEV" appearance dark || true
+          xcrun simctl terminate "$DEV" "$BID" || true
+          xcrun simctl launch "$DEV" "$BID" -ciPage settings
+          sleep 12
+          xcrun simctl io "$DEV" screenshot ios-6-settings-dark.png
+          xcrun simctl ui "$DEV" appearance light || true
       # Work branches: their own prerelease, so the shared one isn't touched.
       - name: Publish branch screenshots
         if: always() && github.ref != 'refs/heads/main'

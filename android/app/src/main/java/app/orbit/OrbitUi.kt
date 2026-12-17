@@ -9,6 +9,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -287,7 +289,7 @@ fun GroupRow(
             }
             trailing?.let { Spacer(Modifier.width(10.dp)); it() }
             action?.let { Spacer(Modifier.width(10.dp)); Text(it, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = actionColor) }
-            if (chevron) Icon(androidx.compose.material.icons.Icons.Filled.KeyboardArrowRight, null, tint = Orbit.c.ink3, modifier = Modifier.size(22.dp))
+            if (chevron) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Orbit.c.ink3, modifier = Modifier.size(22.dp))
         }
     }
 }
@@ -331,6 +333,7 @@ fun LabeledField(
 }
 
 /** Slider: 6 dp track on screen-2, accent fill up to a 26 dp white knob with a hairline and shadow. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OrbitSlider(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>) {
     Slider(
@@ -394,7 +397,7 @@ fun AppearancePicker(selected: String, onSelect: (String) -> Unit) {
                         Modifier.size(18.dp).clip(CircleShape)
                             .then(if (on) Modifier.background(Orbit.c.accent) else Modifier.border(1.5.dp, Orbit.c.ink3, CircleShape)),
                         contentAlignment = Alignment.Center,
-                    ) { if (on) Icon(androidx.compose.material.icons.Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(13.dp)) }
+                    ) { if (on) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(13.dp)) }
                     Spacer(Modifier.width(6.dp))
                     Text(label, fontSize = 15.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = Orbit.c.ink)
                 }

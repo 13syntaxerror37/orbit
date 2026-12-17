@@ -10,7 +10,14 @@ struct ContentView: View {
     @State private var shownTrip: Trip?
     @State private var hasMyLocation = false
     @State private var locationOff = false
-    enum Sheet: String, Identifiable { case circles, places, safety, trips; var id: String { rawValue } }
+    @State private var page: Page?
+    @State private var pageBack: Page?
+    @State private var sosHidden = false
+    @AppStorage("sosStarted") private var sosStarted: Double = 0
+    enum Sheet: String, Identifiable { case places, trips; var id: String { rawValue } }
+
+    private func open(_ p: Page?, back: Page? = nil) { withAnimation(.easeOut(duration: 0.2)) { pageBack = back; page = p } }
+    private func closePage() { withAnimation(.easeOut(duration: 0.2)) { page = pageBack; pageBack = nil } }
 
     private var circle: CircleSummary? { model.circles.indices.contains(selected) ? model.circles[selected] : nil }
     private var paused: Bool { if case .paused = model.sharing { return true } else { return false } }
@@ -23,13 +30,7 @@ struct ContentView: View {
             // Floating top bar: circle switcher and the always-visible sharing status.
             VStack(spacing: 10) {
                 HStack {
-                    Menu {
-                        ForEach(model.circles.indices, id: \.self) { i in
-                            Button(model.circles[i].name) { selected = i; focus = nil }
-                        }
-                        Divider()
-                        Button("Create or join…") { sheet = .circles }
-                    } label: {
+                    Button { open(.circles) } label: {
                         // See-through circle chip just under the status bar.
                         HStack(spacing: 6) {
                             Image(systemName: "person.2").font(.system(size: 13, weight: .semibold)).foregroundStyle(OrbitStyle.ink2)
@@ -38,26 +39,29 @@ struct ContentView: View {
                             Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(OrbitStyle.ink3)
                         }
                         .glassCapsule()
-                    }.foregroundStyle(OrbitStyle.ink)
+                    }
+                    .foregroundStyle(OrbitStyle.ink).accessibilityLabel("Circles")
                     Spacer()
-                    Button { sheet = .safety } label: {
-                        Image(systemName: "shield.lefthalf.filled").font(.system(size: 15, weight: .semibold))
+                    Button { open(.settings) } label: {
+                        Image(systemName: "gearshape.fill").font(.system(size: 15, weight: .semibold))
                             .frame(width: 40, height: 40)
                             .background(Circle().fill(.ultraThinMaterial)).background(Circle().fill(OrbitStyle.glass))
                             .overlay(Circle().stroke(OrbitStyle.line, lineWidth: 1))
                             .shadow(color: .black.opacity(0.18), radius: 16, y: 12)
                     }
-                    .foregroundStyle(OrbitStyle.accentInk).accessibilityLabel("Safety")
+                    .foregroundStyle(OrbitStyle.ink).accessibilityLabel("Settings")
+                    let off = locationOff && !paused
                     Button {
+                        if off { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }; return }
                         let wasPaused = paused
                         model.run { c in if wasPaused { try c.resumeSharing() } else { try c.pauseSharing(untilMs: nil) } }
                     } label: {
                         HStack(spacing: 8) {
-                            Circle().fill(.white.opacity(paused ? 0.6 : 1)).frame(width: 8, height: 8)
-                            Text(paused ? "Paused · Resume" : "Sharing · Pause").font(.orbitAccessory)
+                            Circle().fill(.white.opacity(paused || off ? 0.6 : 1)).frame(width: 8, height: 8)
+                            Text(paused ? "Paused · Resume" : off ? "Location off" : "Sharing · Pause").font(.orbitAccessory)
                         }
                         .foregroundStyle(.white).padding(.horizontal, 13).padding(.vertical, 9)
-                        .background(Capsule().fill(paused ? OrbitStyle.paused : OrbitStyle.accent))
+                        .background(Capsule().fill(paused || off ? OrbitStyle.paused : OrbitStyle.accent))
                         .shadow(color: .black.opacity(0.18), radius: 16, y: 12)
                     }
                     .accessibilityLabel(paused ? "Location sharing paused. Resume." : "Sharing your location. Pause.")
@@ -98,7 +102,7 @@ struct ContentView: View {
             }
 
             if let t = shownTrip {
-                Button { shownTrip = nil } label: {
+                Button { shownTrip = nil; NotificationCenter.default.post(name: .orbitRecenter, object: nil) } label: {
                     Text("\(Units.distance(t.distanceM)) trip · tap to close").font(.orbitChip).glassCapsule()
                 }
                 .foregroundStyle(OrbitStyle.ink).padding(.top, 64)
@@ -126,7 +130,17 @@ struct ContentView: View {
                 .accessibilityLabel(n)
             }
 
+            if model.sosActive && !sosHidden {
+                SosActiveView(started: sosStarted > 0 ? Date(timeIntervalSince1970: sosStarted) : nil) { sosHidden = true }
+                    .transition(.opacity).zIndex(8)
+            }
+            if let p = page { pageView(p).transition(.move(edge: .trailing)).zIndex(9) }
+
             if let i = model.crashIncident { CrashOverlay(incident: i).transition(.opacity).zIndex(10) }
+        }
+        .onChange(of: model.sosActive) { _, on in if on { sosHidden = false; if sosStarted == 0 { sosStarted = Date().timeIntervalSince1970 } } else { sosStarted = 0 } }
+        .onReceive(NotificationCenter.default.publisher(for: .orbitCIPage)) { n in
+            if let name = n.object as? String, let p = Page(rawValue: name) { page = p }
         }
         .onReceive(NotificationCenter.default.publisher(for: .orbitHasMyLocation)) { _ in hasMyLocation = true }
         .onReceive(NotificationCenter.default.publisher(for: .orbitLocationProblem)) { n in locationOff = (n.object as? Bool) ?? false }
@@ -139,9 +153,7 @@ struct ContentView: View {
         .sheet(item: $sheet) { s in
             Group {
                 switch s {
-                case .circles: CirclesSheet(circle: circle)
                 case .places: if let c = circle { PlacesSheet(circle: c) }
-                case .safety: SafetySheet()
                 case .trips: if let c = circle, let m = tripsFor { TripsSheet(circle: c, member: m) { t in shownTrip = t; focus = nil; sheet = nil } }
                 }
             }
@@ -154,14 +166,23 @@ struct ContentView: View {
         .onAppear { model.location.start() }
     }
 
+    @ViewBuilder private func pageView(_ p: Page) -> some View {
+        switch p {
+        case .settings:
+            SettingsPage(circle: circle, close: { open(nil) }, open: { open($0, back: .settings) }, onPlaces: { open(nil); sheet = .places })
+        case .privacy: PrivacyPage(close: closePage)
+        case .circles: CirclesPage(selected: $selected, close: closePage, onInvite: { open(.invite, back: .circles) })
+        case .invite:
+            if let c = circle { InvitePage(circle: c, close: closePage) } else { CirclesPage(selected: $selected, close: closePage, onInvite: {}) }
+        case .pause: PausePage(close: closePage)
+        }
+    }
+
     /// Bottom sheet: 24 pt top corners, grabber, title with a teal count, quick actions and member rows.
     private var bottomCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             Grabber().padding(.bottom, 15)
-            if let c = circle {
-                SheetTitle(title: c.name, accessory: "\(c.members.filter { if case .paused = $0.sharing { return false } else { return true } }.count) sharing")
-                    .padding(.bottom, 8)
-            }
+            // Quick actions first (spec: home sheet), then the circle title and its people.
             HStack {
                 RoundAction(icon: "checkmark.circle.fill", label: "Check in", enabled: circle != nil) {
                     if let c = circle { model.run { try $0.checkIn(circleId: c.id, message: "I'm here") } }
@@ -169,14 +190,22 @@ struct ContentView: View {
                 Spacer()
                 RoundAction(icon: "mappin.circle.fill", label: "Places", enabled: circle != nil) { sheet = .places }
                 Spacer()
-                RoundAction(icon: "person.crop.circle.badge.plus", label: "Invite") { sheet = .circles }
+                RoundAction(icon: "person.crop.circle.badge.plus", label: "Invite") { open(circle != nil ? .invite : .circles) }
                 Spacer()
-                SOSButton(active: model.sosActive) {
+                SOSButton(active: model.sosActive, onTap: { sosHidden = false }) {
                     let active = model.sosActive
                     model.run { c in if active { try c.cancelSos() } else { try c.startSos(note: "") } }
                 }
             }
             .padding(.top, 4).padding(.bottom, 12)
+            if let c = circle {
+                // With location off you aren't really sharing, whatever the setting says.
+                let count = c.members.filter { m in
+                    if case .paused = m.sharing { return false }
+                    return !(locationOff && m.id == model.myId)
+                }.count
+                SheetTitle(title: c.name, accessory: "\(count) sharing").padding(.bottom, 8)
+            }
             if let c = circle {
                 ScrollView {
                     VStack(spacing: 0) {
@@ -190,9 +219,11 @@ struct ContentView: View {
                 .frame(maxHeight: c.members.contains { $0.crash != nil && $0.id != model.myId } ? 420 : 230)
             } else {
                 VStack(spacing: 6) {
+                    Image(systemName: "person.2.fill").font(.system(size: 24)).foregroundStyle(OrbitStyle.accentInk)
+                        .frame(width: 56, height: 56).background(RoundedRectangle(cornerRadius: 17).fill(OrbitStyle.accentSoft)).padding(.bottom, 6)
                     Text("Start your first circle").font(.orbitSheetTitle).foregroundStyle(OrbitStyle.ink)
                     Text("Create one for family or friends, or join with an invite.").font(.orbitBody).foregroundStyle(OrbitStyle.ink2).multilineTextAlignment(.center)
-                    Button("Create or join") { sheet = .circles }.buttonStyle(PillButtonStyle()).padding(.top, 10)
+                    Button("Create or join") { open(.circles) }.buttonStyle(PillButtonStyle()).padding(.top, 10)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 8)
             }
@@ -215,9 +246,9 @@ struct RoundAction: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 21, weight: .medium))
-                    .frame(width: 52, height: 52)
+                    .frame(width: 53, height: 53)
                     .background(Circle().fill(OrbitStyle.screen2))
-                    .foregroundStyle(OrbitStyle.accentInk)
+                    .foregroundStyle(OrbitStyle.ink)
                 Text(label).font(.orbitTag).foregroundStyle(OrbitStyle.ink2)
             }
         }
@@ -257,11 +288,11 @@ struct MemberCard: View {
                 }
                 Text(status).font(.orbitCaption).foregroundStyle(member.sosActive ? OrbitStyle.sos : OrbitStyle.ink3).lineLimit(1)
             }
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
             SmallRound(icon: "calendar", label: "Trips", action: onTrips)
             if member.id != model.myId {
                 let first = member.displayName.split(separator: " ").first.map(String.init) ?? "them"
-                SmallRound(icon: "play.fill", label: "Live") {
+                SmallRound(icon: "bolt.fill", label: "Live") {
                     model.send(asking: "Asking \(first) for live location…",
                                sent: "Asked \(first) to share live location for 5 minutes ✓",
                                queued: "No connection. Your request goes to \(first) when you're back online.",
@@ -296,7 +327,7 @@ struct SmallRound: View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 13, weight: .semibold))
                 .frame(width: 34, height: 34).background(Circle().fill(OrbitStyle.screen2))
-                .foregroundStyle(OrbitStyle.accentInk)
+                .foregroundStyle(OrbitStyle.ink)
         }
         .buttonStyle(.plain).accessibilityLabel(label)
     }
@@ -305,11 +336,12 @@ struct SmallRound: View {
 /// Hold for 2 seconds to send, so it cannot fire from a pocket. Red radial disc and glow, like the SOS mockup.
 struct SOSButton: View {
     let active: Bool
+    var onTap: () -> Void = {}
     let action: () -> Void
     var body: some View {
         VStack(spacing: 6) {
             Text(active ? "STOP" : "SOS").font(.system(size: 13, weight: .heavy)).tracking(0.26).foregroundStyle(.white)
-                .frame(width: 52, height: 52)
+                .frame(width: 53, height: 53)
                 .background(
                     Circle().fill(active
                         ? AnyShapeStyle(Color(white: 0.12))
@@ -318,6 +350,7 @@ struct SOSButton: View {
                 )
                 .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 3))
                 .shadow(color: OrbitStyle.sos.opacity(active ? 0 : 0.5), radius: 10, y: 5)
+                .onTapGesture { if active { onTap() } }
                 .onLongPressGesture(minimumDuration: 2) {
                     UINotificationFeedbackGenerator().notificationOccurred(.warning)
                     action()
@@ -325,51 +358,6 @@ struct SOSButton: View {
             Text("Hold").font(.orbitTag).foregroundStyle(OrbitStyle.ink2)
         }
         .accessibilityLabel(active ? "Stop SOS" : "Send SOS, hold for two seconds")
-    }
-}
-
-struct CirclesSheet: View {
-    @EnvironmentObject var model: AppModel
-    @Environment(\.dismiss) var dismiss
-    let circle: CircleSummary?
-    @State private var text = ""
-    @State private var invite: String?
-
-    private var isInvite: Bool { text.trimmingCharacters(in: .whitespaces).hasPrefix("orbit1:") }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                SheetTitle(title: "Circles")
-                TextField("New circle name, or paste an invite", text: $text)
-                    .textFieldStyle(RoundedFieldStyle()).textInputAutocapitalization(.never)
-                Button(isInvite ? "Join circle" : "Create circle") {
-                    let t = text.trimmingCharacters(in: .whitespaces)
-                    if isInvite { model.join(invite: t) } else { model.run { _ = try $0.createCircle(name: t) } }
-                    dismiss()
-                }
-                .buttonStyle(PillButtonStyle()).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-
-                if let c = circle {
-                    Hairline().padding(.vertical, 6)
-                    Text("Invite to \(c.name)").font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink)
-                    Text("Invites are valid for 24 hours. Share them only with the person you're inviting.")
-                        .font(.orbitCaption).foregroundStyle(OrbitStyle.ink3)
-                    if let invite {
-                        ShareLink(item: invite) { Label("Share invite", systemImage: "square.and.arrow.up") }
-                            .buttonStyle(PillButtonStyle())
-                    } else {
-                        Button("Create invite") {
-                            invite = try? model.client.createInvite(circleId: c.id, validForS: 86_400, nowMs: AppModel.nowMs())
-                        }
-                        .buttonStyle(PillButtonStyle())
-                    }
-                    Button("Leave \(c.name)", role: .destructive) { model.run { try $0.leaveCircle(circleId: c.id) }; dismiss() }
-                        .buttonStyle(DangerButtonStyle()).padding(.top, 4)
-                }
-            }
-            .padding(.horizontal, 19).padding(.top, 24).padding(.bottom, 27)
-        }
     }
 }
 
@@ -585,4 +573,5 @@ struct OrbitMapView: UIViewRepresentable {
 extension Notification.Name {
     static let orbitRecenter = Notification.Name("orbitRecenter")
     static let orbitHasMyLocation = Notification.Name("orbitHasMyLocation")
+    static let orbitCIPage = Notification.Name("orbitCIPage")
 }

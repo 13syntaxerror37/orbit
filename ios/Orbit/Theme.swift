@@ -238,6 +238,8 @@ enum Appearance {
 struct Segmented: View {
     let options: [(String, String)]
     @Binding var selection: String
+    var track: Color = OrbitStyle.screen2
+    var thumb: Color = OrbitStyle.screen
     var body: some View {
         HStack(spacing: 0) {
             ForEach(options, id: \.0) { opt in
@@ -246,7 +248,7 @@ struct Segmented: View {
                     Text(opt.1).font(.system(size: 14, weight: on ? .bold : .medium))
                         .foregroundStyle(on ? OrbitStyle.ink : OrbitStyle.ink2)
                         .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(Capsule().fill(on ? OrbitStyle.screen : .clear)
+                        .background(Capsule().fill(on ? thumb : .clear)
                             .shadow(color: .black.opacity(on ? 0.10 : 0), radius: 4, y: 2))
                         .contentShape(Capsule())
                 }
@@ -255,6 +257,6 @@ struct Segmented: View {
             }
         }
         .padding(4)
-        .background(Capsule().fill(OrbitStyle.screen2))
+        .background(Capsule().fill(track))
     }
 }
