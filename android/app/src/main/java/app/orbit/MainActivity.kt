@@ -395,9 +395,10 @@ class MainActivity : ComponentActivity() {
                     Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         CirclePill(circle?.name ?: "No circle yet", circle?.members?.size, Modifier.weight(1f, fill = false)) { open("circles") }
-                        Spacer(Modifier.weight(0.001f).widthIn(min = 8.dp))
+                        Spacer(Modifier.width(8.dp))
+                      Row(verticalAlignment = Alignment.CenterVertically) {
                         GlassRound(Icons.Filled.Settings, "Settings") { open("settings") }
                         Spacer(Modifier.width(8.dp))
                         SharingPill(paused, off = problem != null && !paused) {
@@ -408,6 +409,7 @@ class MainActivity : ComponentActivity() {
                                 sharing = app.client.sharingState(); syncNow()
                             }
                         }
+                      }
                     }
                     if (circles.size > 1) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
