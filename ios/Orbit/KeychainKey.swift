@@ -22,6 +22,11 @@ enum KeychainKey {
             status = SecItemCopyMatching(query as CFDictionary, &out)
             if status == errSecSuccess, let d = out as? Data, d.count == 32 { return d }
             if status == errSecItemNotFound { break }
+            #if targetEnvironment(simulator)
+            // Unsigned simulator builds (CI) have no Keychain at all: keep the
+            // key in a file instead, so relaunches can open the saved state.
+            if status == errSecMissingEntitlement { return simulatorKey() }
+            #endif
             NSLog("orbit keychain read failed: %d (attempt %d)", status, attempt)
             Thread.sleep(forTimeInterval: 0.3)
         }
@@ -44,4 +49,17 @@ enum KeychainKey {
         if added != errSecSuccess { NSLog("orbit keychain add failed: %d (read status %d)", added, status) }
         return data
     }
+
+    #if targetEnvironment(simulator)
+    private static func simulatorKey() -> Data {
+        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("sim-storage-key")
+        if let d = try? Data(contentsOf: url), d.count == 32 { return d }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, 32, &bytes)
+        let d = Data(bytes)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? d.write(to: url)
+        return d
+    }
+    #endif
 }
