@@ -1,7 +1,7 @@
 import CoreLocation
 import SwiftUI
 
-/// Past week of trips for one person, worked out on this phone.
+/// Past week of trips for one person, worked out on this phone (mockup 05).
 struct TripsSheet: View {
     @EnvironmentObject var model: AppModel
     let circle: CircleSummary
@@ -10,25 +10,37 @@ struct TripsSheet: View {
     @State private var trips: [Trip]?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(member.id == model.myId ? "Your trips" : "\(member.displayName)'s trips").font(.title.bold())
-            Text("Past 7 days. Worked out on this phone; nothing extra is stored on the relay.").font(.footnote).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(member.id == model.myId ? "Your trips" : "\(member.displayName)'s trips")
+                .font(.orbitScreenTitle).tracking(-0.78).foregroundStyle(OrbitStyle.ink)
+            Text("Past 7 days. Worked out on this phone; nothing extra is stored on the relay.")
+                .font(.orbitCaption).foregroundStyle(OrbitStyle.ink3).padding(.top, 6)
             if let trips {
                 if trips.isEmpty {
-                    Text("No trips in the past week.").foregroundStyle(.secondary)
+                    Text("No trips in the past week.").font(.orbitBody).foregroundStyle(OrbitStyle.ink2).padding(.top, 16)
                 } else {
+                    HStack(spacing: 8) {
+                        SummaryTile(value: Units.distance(trips.reduce(0) { $0 + $1.distanceM }), label: "past 7 days")
+                        SummaryTile(value: "\(trips.count)", label: trips.count == 1 ? "trip" : "trips")
+                        SummaryTile(value: Units.duration(trips.reduce(UInt64(0)) { $0 + ($1.endMs - $1.startMs) }), label: "moving")
+                    }
+                    .padding(.top, 16).padding(.bottom, 10)
                     ScrollView {
-                        VStack(spacing: 8) {
+                        VStack(spacing: 0) {
                             ForEach(trips.indices, id: \.self) { i in
                                 let t = trips[i]
+                                Hairline()
                                 Button { onPick(t) } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(Units.when(t.startMs, t.endMs, ongoing: t.ongoing)).fontWeight(.semibold)
-                                        Text("\(Units.distance(t.distanceM)) · \(Units.duration(t.endMs - t.startMs)) · top \(Units.speed(t.topSpeedMps))")
-                                            .font(.footnote).foregroundStyle(.secondary)
+                                    HStack(spacing: 13) {
+                                        RouteThumb(points: t.path.map { ($0.lat, $0.lon) }, color: Color(uiColor: OrbitStyle.uiColor(for: member.id)))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(Units.when(t.startMs, t.endMs, ongoing: t.ongoing)).font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink).lineLimit(1)
+                                            Text("\(Units.distance(t.distanceM)) · \(Units.duration(t.endMs - t.startMs)) · top \(Units.speed(t.topSpeedMps))")
+                                                .font(.orbitCaption).foregroundStyle(OrbitStyle.ink3).lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
                                     }
-                                    .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                                    .background(RoundedRectangle(cornerRadius: 18).fill(OrbitStyle.card))
+                                    .padding(.vertical, 9.5).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -36,16 +48,60 @@ struct TripsSheet: View {
                     }
                 }
             } else {
-                ProgressView()
+                ProgressView().padding(.top, 16)
             }
             Spacer()
         }
-        .padding(24)
+        .padding(.horizontal, 23).padding(.top, 28)
         .task {
             let c = model.client, cid = circle.id, mid = member.id
             let t = await Task.detached { (try? c.trips(circleId: cid, memberId: mid, nowMs: AppModel.nowMs())) ?? [] }.value
             trips = t
         }
+    }
+}
+
+/// Summary tile: radius 15, 12 × 10 padding, screen-2.
+struct SummaryTile: View {
+    let value: String
+    let label: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.system(size: 17, weight: .bold)).foregroundStyle(OrbitStyle.ink).lineLimit(1).minimumScaleFactor(0.8)
+            Text(label).font(.system(size: 12)).foregroundStyle(OrbitStyle.ink3).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10).padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 15).fill(OrbitStyle.screen2))
+    }
+}
+
+/// Trip thumbnail: 65 × 44, radius 12, map-land background, 3 pt rounded route in the member's colour.
+struct RouteThumb: View {
+    let points: [(Double, Double)]
+    let color: Color
+    var body: some View {
+        Canvas { ctx, size in
+            guard points.count >= 2 else { return }
+            let lats = points.map { $0.0 }, lons = points.map { $0.1 }
+            let minLat = lats.min()!, maxLat = lats.max()!, minLon = lons.min()!, maxLon = lons.max()!
+            let pad = 8.0, w = size.width - 2 * pad, h = size.height - 2 * pad
+            // One scale for both axes (longitude shrunk by latitude) keeps the route's shape.
+            let k = cos((minLat + maxLat) / 2 * .pi / 180)
+            let spanX = max((maxLon - minLon) * k, 1e-9), spanY = max(maxLat - minLat, 1e-9)
+            let scale = min(w / spanX, h / spanY)
+            let ox = pad + (w - spanX * scale) / 2, oy = pad + (h - spanY * scale) / 2
+            let step = max(points.count / 60, 1)
+            var path = Path()
+            for (i, p) in points.enumerated() where i % step == 0 || i == points.count - 1 {
+                let pt = CGPoint(x: ox + (p.1 - minLon) * k * scale, y: oy + (maxLat - p.0) * scale)
+                if path.isEmpty { path.move(to: pt) } else { path.addLine(to: pt) }
+            }
+            ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: 65, height: 44)
+        .background(RoundedRectangle(cornerRadius: 12).fill(OrbitStyle.mapLand))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
 

@@ -9,7 +9,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: ios
+  # Per branch, so a run on a work branch never cancels main's.
+  group: ios-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -112,6 +113,11 @@ jobs:
           done
           sleep 60
           xcrun simctl io "$DEV" screenshot ios-3-after-drive.png
+          # Same screen in dark mode, to compare with design/mockups/dark.
+          xcrun simctl ui "$DEV" appearance dark || true
+          sleep 5
+          xcrun simctl io "$DEV" screenshot ios-4-dark.png
+          xcrun simctl ui "$DEV" appearance light || true
           xcrun simctl location "$DEV" clear || true
           DATA=$(xcrun simctl get_app_container "$DEV" "$BID" data)
           cp "$DATA/Documents/ci-report.json" ios-report.json
@@ -140,8 +146,9 @@ jobs:
           print("iOS end-to-end checks passed")
           PY
 
+      # Only from main: work branches keep their screenshots in the run's artifact.
       - name: Publish screenshots
-        if: always()
+        if: always() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -153,6 +160,5 @@ jobs:
         with:
           name: ios-simulator-run
           path: |
-            ios-screenshot.png
-            ios-1-setup.png
+            ios-*.png
             ios-app-log.txt

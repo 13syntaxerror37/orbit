@@ -33,18 +33,20 @@ fun UpdateBanner(modifier: Modifier) {
         is Updater.State.Downloading, is Updater.State.Installing -> null
         else -> return
     }
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp, modifier = modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(19.dp), color = Orbit.c.screen, contentColor = Orbit.c.ink, shadowElevation = 8.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, Orbit.c.line), modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = if (info != null) 4.dp else 12.dp)) {
-            Text(if (info != null) "Update available" else "Updating Orbit", fontWeight = FontWeight.SemiBold)
-            describe(s)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Text(if (info != null) "Update available" else "Updating Orbit", style = OrbitType.chip, color = Orbit.c.ink)
+            describe(s)?.let { Text(it, style = OrbitType.caption, color = Orbit.c.ink3) }
             if (s is Updater.State.Downloading) {
                 Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(progress = { s.percent / 100f }, modifier = Modifier.fillMaxWidth().padding(end = 8.dp))
+                LinearProgressIndicator(progress = { s.percent / 100f }, modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                    color = Orbit.c.accent, trackColor = Orbit.c.screen2)
             }
             if (info != null) {
                 Row(Modifier.align(Alignment.End)) {
-                    TextButton(onClick = { Updater.later() }) { Text("Later") }
-                    TextButton(onClick = { Updater.update(ctx, info) }) { Text("Update") }
+                    TextButton(onClick = { Updater.later() }) { Text("Later", color = Orbit.c.ink2) }
+                    TextButton(onClick = { Updater.update(ctx, info) }) { Text("Update", color = Orbit.c.accentInk, fontWeight = FontWeight.SemiBold) }
                 }
             }
         }
@@ -57,18 +59,17 @@ fun UpdateSection() {
     val ctx = LocalContext.current
     val state by Updater.state.collectAsState()
     val s = state
-    Text("App version ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.SemiBold)
+    Text("App version ${BuildConfig.VERSION_NAME}", style = OrbitType.rowTitle, color = Orbit.c.ink)
     if (!Updater.supported(ctx)) {
         Text("This is a development build, so it can't update itself.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            style = OrbitType.caption, color = Orbit.c.ink3)
         return
     }
     Text(describe(s) ?: "Orbit looks for updates over Tor when you open it, and installs one only when you tap Update.",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        style = OrbitType.caption, color = Orbit.c.ink3)
     val info = (s as? Updater.State.Available)?.info ?: (s as? Updater.State.Failed)?.info
-    OutlinedButton(
+    SecondaryButton(
         onClick = { if (info != null) Updater.update(ctx, info) else Updater.check(ctx) },
         enabled = s !is Updater.State.Checking && s !is Updater.State.Downloading && s !is Updater.State.Installing,
-        shape = CircleShape, modifier = Modifier.fillMaxWidth().height(52.dp),
     ) { Text(if (info != null) "Update now" else "Check for updates") }
 }

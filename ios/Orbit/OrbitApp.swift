@@ -91,15 +91,15 @@ struct SetupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: "location.fill").font(.system(size: 30, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 64, height: 64).background(RoundedRectangle(cornerRadius: 22).fill(OrbitStyle.accent))
+                .frame(width: 62, height: 62).background(RoundedRectangle(cornerRadius: 19).fill(OrbitStyle.accent))
                 .padding(.bottom, 8)
-            Text("Welcome to Orbit").font(.largeTitle.bold())
+            Text("Welcome to Orbit").font(.orbitScreenTitle).tracking(-0.78).foregroundStyle(OrbitStyle.ink)
             Text("Share your location privately with the people you choose. End-to-end encrypted and routed through Tor. You'll always see when you're sharing, and you can pause any time.")
-                .foregroundStyle(.secondary)
+                .font(.orbitBody).lineSpacing(6).foregroundStyle(OrbitStyle.ink2)
             TextField("Your name", text: $name).textFieldStyle(RoundedFieldStyle()).padding(.top, 12)
             if let l = linkedRelay, !editRelay {
                 HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(OrbitStyle.accent)
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(OrbitStyle.accentInk)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Relay set from your link").fontWeight(.semibold)
                         Text(l.replacingOccurrences(of: "http://", with: "")).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -107,7 +107,7 @@ struct SetupView: View {
                     Spacer()
                     Button("Change") { relay = l; editRelay = true }
                 }
-                .padding(14).background(RoundedRectangle(cornerRadius: 18).fill(OrbitStyle.card))
+                .padding(14).background(RoundedRectangle(cornerRadius: 15).fill(OrbitStyle.screen2))
             } else {
                 TextField("Relay address (http://…onion)", text: $relay).textFieldStyle(RoundedFieldStyle())
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -117,15 +117,16 @@ struct SetupView: View {
                     .font(.footnote).foregroundStyle(.red)
             }
             Text("Everyone in a circle uses the same relay. It only stores encrypted data it can't read.")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.orbitCaption).foregroundStyle(OrbitStyle.ink3)
             Spacer()
             Button("Continue") {
                 UserDefaults.standard.set(name.trimmingCharacters(in: .whitespaces), forKey: "displayName")
                 UserDefaults.standard.set(cleanRelay ?? relay, forKey: "relay")
                 done()
             }
-            .buttonStyle(PillButtonStyle(color: valid ? OrbitStyle.accent : .gray.opacity(0.5))).disabled(!valid)
+            .buttonStyle(PillButtonStyle()).disabled(!valid)
         }
         .padding(.horizontal, 28).padding(.vertical, 40)
+        .background(OrbitStyle.screen.ignoresSafeArea())
     }
 }

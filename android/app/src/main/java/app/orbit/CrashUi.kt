@@ -5,6 +5,7 @@ import android.os.Build
 import android.provider.Settings
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,60 +47,81 @@ fun mmss(ms: Long): String {
     return "%02d:%02d".format(s / 60, s % 60)
 }
 
-/** Full-screen "Are you OK?" shown on this phone after a detected crash. */
+/** Full-screen "Are you OK?" shown on this phone after a detected crash (mockup 04). */
 @Composable
 fun CrashOverlay(i: CrashIncident) {
     val ctx = LocalContext.current
     val now = rememberTicker()
     val left = i.respondByMs.toLong() - now
+    val total = (i.respondByMs.toLong() - i.detectedMs.toLong()).coerceAtLeast(1L)
     val number = remember { Emergency.number(ctx) }
-    Surface(Modifier.fillMaxSize(), color = OrbitColors.Sos) {
+    val tint = if (i.escalated) OrbitColors.Sos else OrbitColors.Amber
+    Surface(Modifier.fillMaxSize(), color = Orbit.c.screen, contentColor = Orbit.c.ink) {
         Column(
-            Modifier.fillMaxSize().systemBarsPadding().padding(28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
+            Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 31.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(24.dp))
-            Icon(Icons.Filled.Warning, null, tint = Color.White, modifier = Modifier.size(56.dp))
-            if (i.test) Text("TEST", color = Color.White, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+            Spacer(Modifier.height(48.dp))
+            // Icon tile: 62 square, radius 19, amber at 18 %.
+            Box(Modifier.size(62.dp).clip(RoundedCornerShape(19.dp)).background(tint.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Warning, null, tint = tint, modifier = Modifier.size(30.dp))
+            }
+            if (i.test) {
+                Spacer(Modifier.height(12.dp))
+                Text("TEST", Modifier.clip(CircleShape).background(tint.copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 4.dp),
+                    color = tint, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 3.sp)
+            }
+            Spacer(Modifier.height(18.dp))
             if (!i.escalated) {
-                Text("Are you OK?", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold)
-                Text("It looks like you were in a car crash. Your circle has been told.", color = Color.White, textAlign = TextAlign.Center)
-                Text(mmss(left.coerceAtLeast(0)), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Bold)
+                Text("Are you OK?", style = OrbitType.screenTitle, color = Orbit.c.ink)
+                Spacer(Modifier.height(8.dp))
+                Text("It looks like you were in a car crash. Your circle has been told.", style = OrbitType.body, color = Orbit.c.ink2, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(26.dp))
+                CountdownRing(fraction = left.coerceAtLeast(0).toFloat() / total, label = mmss(left.coerceAtLeast(0)))
+                Spacer(Modifier.height(22.dp))
                 Text(
                     if (i.test) "If you don't answer, Orbit will ask your circle for help (test only, nothing is dialled)."
                     else "If you don't answer, Orbit tells your circle you need help and opens the emergency dialer ($number).",
-                    color = Color.White, textAlign = TextAlign.Center,
+                    style = OrbitType.caption, color = Orbit.c.ink3, textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.weight(1f))
-                Button(
-                    onClick = { CrashGuard.imOk(ctx) }, shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = OrbitColors.Sos),
-                    modifier = Modifier.fillMaxWidth().height(64.dp),
-                ) { Text("I'm OK", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
-                OutlinedButton(
-                    onClick = { CrashGuard.needHelp(ctx) }, shape = CircleShape,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                ) { Text("I need help", fontSize = 18.sp) }
+                Spacer(Modifier.height(26.dp))
+                PillButton("I'm OK") { CrashGuard.imOk(ctx) }
+                Spacer(Modifier.height(10.dp))
+                DangerButton("I need help") { CrashGuard.needHelp(ctx) }
             } else {
-                Text("Your circle was asked to help", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text("Your circle was asked to help", style = OrbitType.screenTitle, color = Orbit.c.ink, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(8.dp))
                 Text("They can see your live location, how long you've been unresponsive, and can call you or emergency services.",
-                    color = Color.White, textAlign = TextAlign.Center)
-                Spacer(Modifier.weight(1f))
+                    style = OrbitType.body, color = Orbit.c.ink2, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(32.dp))
                 if (!i.test) {
                     Button(
                         onClick = { Emergency.call(ctx, number) }, shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = OrbitColors.Sos),
-                        modifier = Modifier.fillMaxWidth().height(64.dp),
-                    ) { Icon(Icons.Filled.Call, null); Spacer(Modifier.width(8.dp)); Text("Call $number", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+                        colors = ButtonDefaults.buttonColors(containerColor = OrbitColors.Sos, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                    ) { Icon(Icons.Filled.Call, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Call $number", style = OrbitType.button) }
+                    Spacer(Modifier.height(10.dp))
                 }
-                OutlinedButton(
-                    onClick = { CrashGuard.imOk(ctx) }, shape = CircleShape,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                ) { Text("I'm OK now", fontSize = 18.sp) }
+                SecondaryButton(onClick = { CrashGuard.imOk(ctx) }) { Text("I'm OK now") }
             }
         }
+    }
+}
+
+/** Countdown ring: 110 across, 6 dp stroke, line-2 track, amber progress with round caps. */
+@Composable
+private fun CountdownRing(fraction: Float, label: String) {
+    val track = Orbit.c.line2
+    Box(Modifier.size(110.dp), contentAlignment = Alignment.Center) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val s = 6.dp.toPx()
+            val inset = androidx.compose.ui.geometry.Offset(s / 2, s / 2)
+            val arc = androidx.compose.ui.geometry.Size(size.width - s, size.height - s)
+            drawArc(track, 0f, 360f, false, inset, arc, style = androidx.compose.ui.graphics.drawscope.Stroke(s))
+            drawArc(OrbitColors.Amber, -90f, 360f * fraction.coerceIn(0f, 1f), false, inset, arc,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(s, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+        }
+        Text(label, style = OrbitType.status, color = Orbit.c.ink)
     }
 }
 
@@ -115,7 +137,7 @@ fun CrashPanel(c: CircleSummary, m: Member) {
     val number = remember { Emergency.number(ctx) }
     val first = m.displayName.substringBefore(' ')
     val ok = k.phase == CrashPhase.OKAY
-    Surface(shape = RoundedCornerShape(18.dp), color = if (ok) Color(0xFF1E8E5A).copy(alpha = 0.12f) else OrbitColors.Sos.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(15.dp), color = if (ok) Color(0xFF1E8E5A).copy(alpha = 0.12f) else OrbitColors.Sos.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val title = when (k.phase) {
                 CrashPhase.CHECKING -> "Possible car crash"
@@ -124,7 +146,7 @@ fun CrashPanel(c: CircleSummary, m: Member) {
             } + if (k.test) " (test)" else ""
             Text(title, color = if (ok) Color(0xFF1E8E5A) else OrbitColors.Sos, fontWeight = FontWeight.Bold)
             if (!ok) {
-                Text("Unresponsive for ${mmss(now - k.detectedMs.toLong())}", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = OrbitColors.Sos)
+                Text("Unresponsive for ${mmss(now - k.detectedMs.toLong())}", style = OrbitType.status, color = OrbitColors.Sos)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     m.phone?.let { phone ->
                         HelpButton("Call $first", Icons.Filled.Call, Modifier.weight(1f)) { Emergency.call(ctx, phone) }
@@ -138,7 +160,7 @@ fun CrashPanel(c: CircleSummary, m: Member) {
                     HelpButton("Text $number", Icons.Filled.Email, Modifier.weight(1f), strong = true) { help = "text" }
                 }
                 if (m.phone == null) {
-                    Text("$first hasn't shared a phone number in Orbit.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("$first hasn't shared a phone number in Orbit.", style = OrbitType.caption, color = Orbit.c.ink3)
                 }
             }
         }
@@ -151,7 +173,7 @@ private fun HelpButton(label: String, icon: androidx.compose.ui.graphics.vector.
     Button(
         onClick = onClick, shape = CircleShape, modifier = modifier.height(44.dp), contentPadding = PaddingValues(horizontal = 10.dp),
         colors = if (strong) ButtonDefaults.buttonColors(containerColor = OrbitColors.Sos, contentColor = Color.White)
-        else ButtonDefaults.filledTonalButtonColors(),
+        else ButtonDefaults.buttonColors(containerColor = Orbit.c.screen, contentColor = Orbit.c.ink),
     ) { Icon(icon, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(label, maxLines = 1) }
 }
 
@@ -176,7 +198,7 @@ private fun EmergencyHelpDialog(c: CircleSummary, m: Member, number: String, mod
     val fix = m.lastFix
     AlertDialog(
         onDismissRequest = close,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(24.dp), containerColor = Orbit.c.screen,
         title = { Text(if (mode == "call") "Calling $number for ${m.displayName}" else "Texting $number for ${m.displayName}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -190,7 +212,7 @@ private fun EmergencyHelpDialog(c: CircleSummary, m: Member, number: String, mod
                     address?.let { Text(it, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
                     fix?.let { Text("GPS: %.5f, %.5f".format(it.lat, it.lon), fontSize = 18.sp) }
                     Text("Possible car crash. ${m.displayName} hasn't responded.", style = MaterialTheme.typography.bodyMedium)
-                    Text("The full message with a map link is copied. Paste it into a text if they ask.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("The full message with a map link is copied. Paste it into a text if they ask.", style = OrbitType.caption, color = Orbit.c.ink3)
                 }
                 if (fix == null) Text("Orbit doesn't have their location yet.", color = OrbitColors.Sos)
             }
@@ -220,67 +242,61 @@ fun SafetySheet(close: () -> Unit) {
     }
     var relay by remember { mutableStateOf(OrbitApp.relayAddress(ctx)) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = close, sheetState = sheetState, shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
+    ModalBottomSheet(
+        onDismissRequest = close, sheetState = sheetState, shape = SheetShape, containerColor = Orbit.c.screen, contentColor = Orbit.c.ink,
+        tonalElevation = 0.dp, dragHandle = { Grabber(Modifier.padding(top = 10.dp)) },
+    ) {
         Column(
-            Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding().verticalScroll(rememberScrollState()),
+            Modifier.padding(horizontal = 19.dp).padding(bottom = 27.dp).imePadding().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("Safety", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            SheetTitle("Safety")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Crash detection", fontWeight = FontWeight.SemiBold)
+                    Text("Crash detection", style = OrbitType.rowTitle, color = Orbit.c.ink)
                     Text(
                         "While you're in a moving car, Orbit watches for a crash. If it detects one it alarms and asks if you're OK, " +
                             "and tells your circles with your location, even if sharing is paused. With no answer in 60 seconds " +
                             "it asks them to help and opens the emergency dialer.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = OrbitType.caption, color = Orbit.c.ink3,
                     )
                 }
                 Spacer(Modifier.width(12.dp))
-                Switch(checked = enabled, onCheckedChange = { v -> enabled = v; scope.launch(Dispatchers.IO) { client.setCrashDetection(v) } })
+                Switch(colors = SwitchDefaults.colors(checkedTrackColor = Orbit.c.accent), checked = enabled, onCheckedChange = { v -> enabled = v; scope.launch(Dispatchers.IO) { client.setCrashDetection(v) } })
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            Text("Your phone number", fontWeight = FontWeight.SemiBold)
+            Hairline()
+            Text("Your phone number", style = OrbitType.rowTitle, color = Orbit.c.ink)
             Text("Shared end-to-end encrypted with your circles so they can call or text you after a crash alert.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(
-                phone, { phone = it; error = null }, label = { Text("Phone number") }, singleLine = true,
-                shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(), isError = error != null,
-                supportingText = error?.let { e -> { Text(e) } },
-            )
-            Button(onClick = {
+                style = OrbitType.caption, color = Orbit.c.ink3)
+            OrbitField(phone, { phone = it; error = null }, "Phone number", isError = error != null,
+                supportingText = error?.let { e -> { Text(e) } })
+            PillButton("Save phone number") {
                 scope.launch(Dispatchers.IO) {
                     runCatching { client.setMyPhone(phone.ifBlank { null }); OrbitApp.instance.events.publish(ctx, client.sync(System.currentTimeMillis().toULong())) }
                         .onFailure { error = it.message }
                 }
-            }, shape = CircleShape, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Save phone number") }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            Text("Try it", fontWeight = FontWeight.SemiBold)
-            Text("Runs the real alert. Your circles see it marked as a test, and nothing is dialled.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = { CrashGuard.startTest(ctx); close() }, shape = CircleShape, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                Text("Test crash alert")
             }
+            Hairline()
+            Text("Try it", style = OrbitType.rowTitle, color = Orbit.c.ink)
+            Text("Runs the real alert. Your circles see it marked as a test, and nothing is dialled.",
+                style = OrbitType.caption, color = Orbit.c.ink3)
+            SecondaryButton(onClick = { CrashGuard.startTest(ctx); close() }) { Text("Test crash alert") }
             if (!Emergency.canNotifyFullScreen(ctx) && Build.VERSION.SDK_INT >= 34) {
                 TextButton(onClick = {
                     runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + ctx.packageName))) }
                 }) { Text("Allow the crash alert to show over the lock screen") }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Hairline()
             UpdateSection()
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            Text("Relay server", fontWeight = FontWeight.SemiBold)
+            Hairline()
+            Text("Relay server", style = OrbitType.rowTitle, color = Orbit.c.ink)
             Text("The .onion address of your relay. Everyone in a circle must use the same one. Changing it restarts Orbit.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                style = OrbitType.caption, color = Orbit.c.ink3)
             val cleanRelay = remember(relay) { uniffi.orbit.normalizeRelayAddress(relay) }
-            OutlinedTextField(
-                relay, { relay = it }, label = { Text("Relay address") }, singleLine = true,
-                shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(), isError = relay.isNotBlank() && cleanRelay == null,
-            )
-            OutlinedButton(
+            OrbitField(relay, { relay = it }, "Relay address", isError = relay.isNotBlank() && cleanRelay == null)
+            SecondaryButton(
                 onClick = { cleanRelay?.let { OrbitApp.changeRelay(ctx, it) } },
                 enabled = cleanRelay != null && cleanRelay != OrbitApp.relayAddress(ctx),
-                shape = CircleShape, modifier = Modifier.fillMaxWidth().height(52.dp),
             ) { Text("Use this relay") }
             uniffi.orbit.relayLink(OrbitApp.relayAddress(ctx))?.takeIf { OrbitApp.relayAddress(ctx).endsWith(".onion") }?.let { link ->
                 TextButton(onClick = {

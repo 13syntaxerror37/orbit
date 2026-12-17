@@ -14,7 +14,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-apk
+  # Per branch, so a test run on a work branch never waits for (or holds up) main.
+  group: android-apk-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -143,8 +144,9 @@ jobs:
 
       # Screenshots also go to a "test-screenshots" release so they can be
       # checked without an Actions artifact download.
+      # Only from main: work branches keep their screenshots in the run's artifact.
       - name: Publish screenshots
-        if: always()
+        if: always() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

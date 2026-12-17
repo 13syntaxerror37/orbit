@@ -7,14 +7,23 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-/** Calm, minimal palette: one teal accent, soft neutral surfaces, red only for SOS. */
+/**
+ * Calm, minimal palette from the website mockups (design/mockups/DESIGN-SPEC.md):
+ * one teal accent, white (light) or near-black (dark) screens, red only for SOS.
+ */
 object OrbitColors {
     val Accent = Color(0xFF0F9D8A)
-    val AccentDark = Color(0xFF4FD1BC)
+    val AccentDark = Color(0xFF3CC7B0)
     val Sos = Color(0xFFE5484D)
+    val Amber = Color(0xFFF59E0B)
+    val Indigo = Color(0xFF5B6CFF)
     val Paused = Color(0xFF8A8F98)
     val Avatar = listOf(
         Color(0xFF0F9D8A), Color(0xFF5B6CFF), Color(0xFFF59E0B), Color(0xFFEC4899),
@@ -23,37 +32,91 @@ object OrbitColors {
     fun forId(id: String) = Avatar[(id.hashCode() and 0x7fffffff) % Avatar.size]
 }
 
-private val Light = lightColorScheme(
-    primary = OrbitColors.Accent, onPrimary = Color.White,
-    primaryContainer = Color(0xFFD7F3EE), onPrimaryContainer = Color(0xFF00382F),
-    secondaryContainer = Color(0xFFF1F3F5), onSecondaryContainer = Color(0xFF1C1F23),
-    background = Color(0xFFF7F8FA), surface = Color.White, onSurface = Color(0xFF15181C),
-    surfaceVariant = Color(0xFFF1F3F5), onSurfaceVariant = Color(0xFF6B7280),
-    outline = Color(0xFFE3E6EA), error = OrbitColors.Sos,
+/** The spec's colour tokens for the current light/dark mode. Read with [Orbit.c]. */
+@Immutable
+data class OrbitPalette(
+    val dark: Boolean,
+    /** Screen and sheet background. */
+    val screen: Color,
+    /** Tiles, tags, segmented track, round icon buttons. */
+    val screen2: Color,
+    /** Titles, primary text. */
+    val ink: Color,
+    /** Body text, battery %, tag text. */
+    val ink2: Color,
+    /** Subtitles, timestamps, captions. */
+    val ink3: Color,
+    /** Row dividers, hairline borders. */
+    val line: Color,
+    /** Sheet grabber, ring tracks. */
+    val line2: Color,
+    val accent: Color,
+    /** Accent text and place icons. */
+    val accentInk: Color,
+    /** Place icon tile background. */
+    val accentSoft: Color,
+    /** Floating chips over the map (see-through). */
+    val glass: Color,
 )
 
-private val Dark = darkColorScheme(
-    primary = OrbitColors.AccentDark, onPrimary = Color(0xFF00201A),
-    primaryContainer = Color(0xFF0B3F37), onPrimaryContainer = Color(0xFFB8F0E5),
-    secondaryContainer = Color(0xFF23272D), onSecondaryContainer = Color(0xFFE6E8EB),
-    background = Color(0xFF0E1013), surface = Color(0xFF16191D), onSurface = Color(0xFFECEEF1),
-    surfaceVariant = Color(0xFF1E2227), onSurfaceVariant = Color(0xFF9AA1AB),
-    outline = Color(0xFF2A2F36), error = OrbitColors.Sos,
+private val LightPalette = OrbitPalette(
+    dark = false,
+    screen = Color(0xFFFFFFFF), screen2 = Color(0xFFF3F5F7),
+    ink = Color(0xFF0D1015), ink2 = Color(0xFF4A5260), ink3 = Color(0xFF8A93A0),
+    line = Color(0xFF0D1015).copy(alpha = 0.08f), line2 = Color(0xFF0D1015).copy(alpha = 0.14f),
+    accent = OrbitColors.Accent, accentInk = Color(0xFF0B7C6D), accentSoft = Color(0xFFD7F3EE),
+    glass = Color.White.copy(alpha = 0.66f),
+)
+
+private val DarkPalette = OrbitPalette(
+    dark = true,
+    screen = Color(0xFF0E1013), screen2 = Color(0xFF181B20),
+    ink = Color(0xFFEEF0F3), ink2 = Color(0xFFA4ABB6), ink3 = Color(0xFF6A7280),
+    line = Color.White.copy(alpha = 0.08f), line2 = Color.White.copy(alpha = 0.14f),
+    accent = OrbitColors.AccentDark, accentInk = Color(0xFF7BE3D1), accentSoft = OrbitColors.AccentDark.copy(alpha = 0.14f),
+    glass = Color(0xFF121519).copy(alpha = 0.62f),
+)
+
+val LocalOrbitPalette = staticCompositionLocalOf { LightPalette }
+
+object Orbit {
+    val c: OrbitPalette
+        @Composable @ReadOnlyComposable get() = LocalOrbitPalette.current
+}
+
+private fun scheme(p: OrbitPalette) = if (p.dark) darkColorScheme(
+    primary = p.accent, onPrimary = Color.White,
+    primaryContainer = p.accentSoft, onPrimaryContainer = p.accentInk,
+    secondaryContainer = p.screen2, onSecondaryContainer = p.ink,
+    background = p.screen, onBackground = p.ink, surface = p.screen, onSurface = p.ink,
+    surfaceContainerLow = p.screen, surfaceContainer = p.screen, surfaceContainerHigh = p.screen,
+    surfaceVariant = p.screen2, onSurfaceVariant = p.ink2,
+    outline = p.line2, outlineVariant = p.line, error = OrbitColors.Sos,
+) else lightColorScheme(
+    primary = p.accent, onPrimary = Color.White,
+    primaryContainer = p.accentSoft, onPrimaryContainer = p.accentInk,
+    secondaryContainer = p.screen2, onSecondaryContainer = p.ink,
+    background = p.screen, onBackground = p.ink, surface = p.screen, onSurface = p.ink,
+    surfaceContainerLow = p.screen, surfaceContainer = p.screen, surfaceContainerHigh = p.screen,
+    surfaceVariant = p.screen2, onSurfaceVariant = p.ink2,
+    outline = p.line2, outlineVariant = p.line, error = OrbitColors.Sos,
 )
 
 private val OrbitShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(28.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(19.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(24.dp),
 )
+
+/** Sheets: 24 dp top corners (spec: bottom sheet). */
+val SheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
 @Composable
 fun OrbitTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) Dark else Light,
-        shapes = OrbitShapes,
-        content = content,
-    )
+    val p = if (isSystemInDarkTheme()) DarkPalette else LightPalette
+    CompositionLocalProvider(LocalOrbitPalette provides p) {
+        MaterialTheme(colorScheme = scheme(p), shapes = OrbitShapes, content = content)
+    }
 }

@@ -30,46 +30,50 @@ struct ContentView: View {
                         Divider()
                         Button("Create or join…") { sheet = .circles }
                     } label: {
+                        // See-through circle chip just under the status bar.
                         HStack(spacing: 6) {
-                            Text(circle?.name ?? "No circle yet").fontWeight(.semibold).lineLimit(1)
-                            Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                            Image(systemName: "person.2").font(.system(size: 13, weight: .semibold)).foregroundStyle(OrbitStyle.ink2)
+                            Text(circle?.name ?? "No circle yet").font(.orbitChip).lineLimit(1)
+                            if let n = circle?.members.count { Text("· \(n)").font(.orbitChip).foregroundStyle(OrbitStyle.ink2) }
+                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(OrbitStyle.ink3)
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(Capsule().fill(.regularMaterial)).shadow(color: .black.opacity(0.12), radius: 8, y: 2)
-                    }.foregroundStyle(.primary)
+                        .glassCapsule()
+                    }.foregroundStyle(OrbitStyle.ink)
                     Spacer()
                     Button { sheet = .safety } label: {
                         Image(systemName: "shield.lefthalf.filled").font(.system(size: 15, weight: .semibold))
-                            .frame(width: 40, height: 40).background(Circle().fill(.regularMaterial))
-                            .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(.ultraThinMaterial)).background(Circle().fill(OrbitStyle.glass))
+                            .overlay(Circle().stroke(OrbitStyle.line, lineWidth: 1))
+                            .shadow(color: .black.opacity(0.18), radius: 16, y: 12)
                     }
-                    .foregroundStyle(OrbitStyle.accent).accessibilityLabel("Safety")
+                    .foregroundStyle(OrbitStyle.accentInk).accessibilityLabel("Safety")
                     Button {
                         let wasPaused = paused
                         model.run { c in if wasPaused { try c.resumeSharing() } else { try c.pauseSharing(untilMs: nil) } }
                     } label: {
                         HStack(spacing: 8) {
                             Circle().fill(.white.opacity(paused ? 0.6 : 1)).frame(width: 8, height: 8)
-                            Text(paused ? "Paused · Resume" : "Sharing · Pause").font(.footnote.weight(.medium))
+                            Text(paused ? "Paused · Resume" : "Sharing · Pause").font(.orbitAccessory)
                         }
-                        .foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 10)
+                        .foregroundStyle(.white).padding(.horizontal, 13).padding(.vertical, 9)
                         .background(Capsule().fill(paused ? OrbitStyle.paused : OrbitStyle.accent))
-                        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                        .shadow(color: .black.opacity(0.18), radius: 16, y: 12)
                     }
                     .accessibilityLabel(paused ? "Location sharing paused. Resume." : "Sharing your location. Pause.")
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 8)
+            .padding(.horizontal, 16).padding(.top, 6)
 
             VStack(alignment: .trailing, spacing: 12) {
                 Spacer()
                 // Recenter: zoom back to your blue dot.
                 Button { focus = nil; shownTrip = nil; NotificationCenter.default.post(name: .orbitRecenter, object: nil) } label: {
                     Image(systemName: hasMyLocation ? "location.fill" : "location").font(.system(size: 17, weight: .semibold))
-                        .frame(width: 46, height: 46).background(Circle().fill(.regularMaterial))
+                        .frame(width: 46, height: 46).background(Circle().fill(OrbitStyle.screen))
                         .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
                 }
-                .foregroundStyle(Color.blue).padding(.trailing, 16)
+                .foregroundStyle(hasMyLocation ? OrbitStyle.accentInk : OrbitStyle.ink3).padding(.trailing, 16)
                 .accessibilityLabel("Center on my location")
                 bottomCard
             }.ignoresSafeArea(edges: .bottom)
@@ -81,36 +85,41 @@ struct ContentView: View {
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Orbit can't use your location").fontWeight(.semibold)
-                            Text("Your circles can't see where you are.").font(.caption).opacity(0.9)
+                            Text("Orbit can't use your location").font(.orbitChip)
+                            Text("Your circles can't see where you are.").font(.orbitCaption).opacity(0.9)
                         }
                         Spacer()
                         Text("Fix in Settings").fontWeight(.bold)
                     }
                     .foregroundStyle(.white).padding(.horizontal, 16).padding(.vertical, 12)
-                    .background(RoundedRectangle(cornerRadius: 20).fill(OrbitStyle.sos))
+                    .background(RoundedRectangle(cornerRadius: 19).fill(OrbitStyle.sos))
                 }
                 .padding(.horizontal, 16).padding(.top, 64)
             }
 
             if let t = shownTrip {
                 Button { shownTrip = nil } label: {
-                    Text("\(Units.distance(t.distanceM)) trip · tap to close").font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(Capsule().fill(.regularMaterial)).shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                    Text("\(Units.distance(t.distanceM)) trip · tap to close").font(.orbitChip).glassCapsule()
                 }
-                .foregroundStyle(.primary).padding(.top, 64)
+                .foregroundStyle(OrbitStyle.ink).padding(.top, 64)
             }
 
             // What a button just did: a short message that fades by itself.
             if let n = model.notice {
                 VStack {
-                    Text(n).font(.subheadline.weight(.medium)).foregroundStyle(.white)
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 20).fill(Color(red: 0.15, green: 0.2, blue: 0.22)))
-                        .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
-                        .padding(.horizontal, 16).padding(.top, locationOff ? 136 : 64)
+                    // Notification-style card: about 90 % wide, radius 19, glass, 36 pt accent icon tile.
+                    HStack(spacing: 12) {
+                        Image(systemName: "bell.fill").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 36, height: 36).background(RoundedRectangle(cornerRadius: 10).fill(OrbitStyle.accent))
+                        Text(n).font(.orbitChip).foregroundStyle(OrbitStyle.ink)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 19).fill(.ultraThinMaterial))
+                    .background(RoundedRectangle(cornerRadius: 19).fill(OrbitStyle.glass))
+                    .overlay(RoundedRectangle(cornerRadius: 19).stroke(OrbitStyle.line, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.15), radius: 16, y: 8)
+                    .padding(.horizontal, 20).padding(.top, locationOff ? 136 : 64)
                     Spacer()
                 }
                 .transition(.opacity).zIndex(5).allowsHitTesting(false)
@@ -137,16 +146,22 @@ struct ContentView: View {
                 }
             }
             .presentationDetents([.medium, .large])
-            .presentationCornerRadius(32)
+            .presentationCornerRadius(24)
+            .presentationDragIndicator(.visible)
+            .presentationBackground(OrbitStyle.screen)
         }
         .alert("Something went wrong", isPresented: .constant(model.error != nil)) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
         .onAppear { model.location.start() }
     }
 
-    /// Rounded bottom card: quick actions and the member list.
+    /// Bottom sheet: 24 pt top corners, grabber, title with a teal count, quick actions and member rows.
     private var bottomCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Capsule().fill(Color.secondary.opacity(0.3)).frame(width: 36, height: 5).frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: 0) {
+            Grabber().padding(.bottom, 15)
+            if let c = circle {
+                SheetTitle(title: c.name, accessory: "\(c.members.filter { if case .paused = $0.sharing { return false } else { return true } }.count) sharing")
+                    .padding(.bottom, 8)
+            }
             HStack {
                 RoundAction(icon: "checkmark.circle.fill", label: "Check in", enabled: circle != nil) {
                     if let c = circle { model.run { try $0.checkIn(circleId: c.id, message: "I'm here") } }
@@ -161,30 +176,32 @@ struct ContentView: View {
                     model.run { c in if active { try c.cancelSos() } else { try c.startSos(note: "") } }
                 }
             }
+            .padding(.top, 4).padding(.bottom, 12)
             if let c = circle {
-                Text("\(c.members.count) in \(c.name)").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                 ScrollView {
-                    VStack(spacing: 8) {
-                        ForEach(c.members.sorted { ($0.crash != nil && $0.crash?.phase != .okay ? 0 : 1) < ($1.crash != nil && $1.crash?.phase != .okay ? 0 : 1) }, id: \.id) { m in
+                    VStack(spacing: 0) {
+                        let sorted = c.members.sorted { ($0.crash != nil && $0.crash?.phase != .okay ? 0 : 1) < ($1.crash != nil && $1.crash?.phase != .okay ? 0 : 1) }
+                        ForEach(Array(sorted.enumerated()), id: \.element.id) { i, m in
+                            if i > 0 { Hairline() }
                             MemberCard(member: m, circle: c, onTrips: { tripsFor = m; sheet = .trips }).onTapGesture { focus = m; shownTrip = nil }
                         }
                     }
                 }
-                .frame(maxHeight: c.members.contains { $0.crash != nil && $0.id != model.myId } ? 420 : 220)
+                .frame(maxHeight: c.members.contains { $0.crash != nil && $0.id != model.myId } ? 420 : 230)
             } else {
-                VStack(spacing: 8) {
-                    Text("Start your first circle").font(.headline)
-                    Text("Create one for family or friends, or join with an invite.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button("Create or join") { sheet = .circles }.buttonStyle(PillButtonStyle()).padding(.top, 8)
+                VStack(spacing: 6) {
+                    Text("Start your first circle").font(.orbitSheetTitle).foregroundStyle(OrbitStyle.ink)
+                    Text("Create one for family or friends, or join with an invite.").font(.orbitBody).foregroundStyle(OrbitStyle.ink2).multilineTextAlignment(.center)
+                    Button("Create or join") { sheet = .circles }.buttonStyle(PillButtonStyle()).padding(.top, 10)
                 }
-                .frame(maxWidth: .infinity).padding(.vertical, 12)
+                .frame(maxWidth: .infinity).padding(.vertical, 8)
             }
         }
-        .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 34)
+        .padding(.horizontal, 19).padding(.top, 10).padding(.bottom, 34)
         .background(
-            UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32)
-                .fill(Color(uiColor: .systemBackground))
-                .shadow(color: .black.opacity(0.12), radius: 16, y: -2)
+            UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24)
+                .fill(OrbitStyle.screen)
+                .shadow(color: .black.opacity(0.08), radius: 15, y: -10)
         )
     }
 }
@@ -197,17 +214,18 @@ struct RoundAction: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 22, weight: .medium))
-                    .frame(width: 56, height: 56)
-                    .background(Circle().fill(OrbitStyle.accent.opacity(0.12)))
-                    .foregroundStyle(OrbitStyle.accent)
-                Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                Image(systemName: icon).font(.system(size: 21, weight: .medium))
+                    .frame(width: 52, height: 52)
+                    .background(Circle().fill(OrbitStyle.screen2))
+                    .foregroundStyle(OrbitStyle.accentInk)
+                Text(label).font(.orbitTag).foregroundStyle(OrbitStyle.ink2)
             }
         }
         .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.4)
     }
 }
 
+/// A member row: 42 pt avatar, bold name, one-line status, battery outline with %.
 struct MemberCard: View {
     @EnvironmentObject var model: AppModel
     let member: Member
@@ -226,20 +244,20 @@ struct MemberCard: View {
 
     var body: some View {
         VStack(spacing: 10) {
-        HStack(spacing: 12) {
-            Text(OrbitStyle.initials(member.displayName)).font(.headline).foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(member.sosActive ? OrbitStyle.sos : paused ? OrbitStyle.paused : Color(uiColor: OrbitStyle.uiColor(for: member.id))))
+        HStack(spacing: 13) {
+            InitialsAvatar(initials: OrbitStyle.initials(member.displayName),
+                           color: member.sosActive ? OrbitStyle.sos : paused ? OrbitStyle.paused : Color(uiColor: OrbitStyle.uiColor(for: member.id)))
             VStack(alignment: .leading, spacing: 2) {
-                Text(member.id == model.myId ? "\(member.displayName) (you)" : member.displayName).fontWeight(.semibold).lineLimit(1)
-                Text(status).font(.footnote).foregroundStyle(member.sosActive ? OrbitStyle.sos : .secondary)
+                // Name and battery on one line, so a narrow phone doesn't squeeze the name.
+                HStack(spacing: 6) {
+                    Text(member.id == model.myId ? "\(member.displayName) (you)" : member.displayName)
+                        .font(.orbitRowTitle).tracking(-0.17).foregroundStyle(OrbitStyle.ink).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let b = member.batteryPct { BatteryView(pct: Int(b)) }
+                }
+                Text(status).font(.orbitCaption).foregroundStyle(member.sosActive ? OrbitStyle.sos : OrbitStyle.ink3).lineLimit(1)
             }
-            Spacer(minLength: 4)
-            if let b = member.batteryPct {
-                Text("\(b)%").font(.caption).padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Capsule().fill(b <= 20 ? OrbitStyle.sos.opacity(0.12) : Color(uiColor: .systemBackground)))
-                    .foregroundStyle(b <= 20 ? OrbitStyle.sos : .secondary)
-            }
+            HStack(spacing: 6) {
             SmallRound(icon: "calendar", label: "Trips", action: onTrips)
             if member.id != model.myId {
                 let first = member.displayName.split(separator: " ").first.map(String.init) ?? "them"
@@ -260,12 +278,13 @@ struct MemberCard: View {
                     }
                 }
             }
+            }
         }
         if member.id != model.myId { CrashPanel(member: member, circle: circle) }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 22).fill(member.sosActive ? OrbitStyle.sos.opacity(0.10) : OrbitStyle.card))
-        .contentShape(RoundedRectangle(cornerRadius: 22))
+        .padding(.vertical, 9.5)
+        .background(RoundedRectangle(cornerRadius: 12).fill(member.sosActive ? OrbitStyle.sos.opacity(0.10) : .clear))
+        .contentShape(Rectangle())
     }
 }
 
@@ -276,28 +295,34 @@ struct SmallRound: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 13, weight: .semibold))
-                .frame(width: 34, height: 34).background(Circle().fill(OrbitStyle.accent.opacity(0.14)))
-                .foregroundStyle(OrbitStyle.accent)
+                .frame(width: 34, height: 34).background(Circle().fill(OrbitStyle.screen2))
+                .foregroundStyle(OrbitStyle.accentInk)
         }
         .buttonStyle(.plain).accessibilityLabel(label)
     }
 }
 
-/// Hold for 2 seconds to send, so it cannot fire from a pocket.
+/// Hold for 2 seconds to send, so it cannot fire from a pocket. Red radial disc and glow, like the SOS mockup.
 struct SOSButton: View {
     let active: Bool
     let action: () -> Void
     var body: some View {
         VStack(spacing: 6) {
-            Text(active ? "STOP" : "SOS").font(.footnote.weight(.bold)).foregroundStyle(.white)
-                .frame(width: 56, height: 56)
-                .background(Circle().fill(active ? Color(white: 0.12) : OrbitStyle.sos))
-                .shadow(color: OrbitStyle.sos.opacity(active ? 0 : 0.35), radius: 8, y: 3)
+            Text(active ? "STOP" : "SOS").font(.system(size: 13, weight: .heavy)).tracking(0.26).foregroundStyle(.white)
+                .frame(width: 52, height: 52)
+                .background(
+                    Circle().fill(active
+                        ? AnyShapeStyle(Color(white: 0.12))
+                        : AnyShapeStyle(RadialGradient(colors: [Color(red: 1, green: 0.48, blue: 0.49), OrbitStyle.sos, Color(red: 0.71, green: 0.15, blue: 0.17)],
+                                                       center: UnitPoint(x: 0.4, y: 0.35), startRadius: 0, endRadius: 40)))
+                )
+                .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 3))
+                .shadow(color: OrbitStyle.sos.opacity(active ? 0 : 0.5), radius: 10, y: 5)
                 .onLongPressGesture(minimumDuration: 2) {
                     UINotificationFeedbackGenerator().notificationOccurred(.warning)
                     action()
                 }
-            Text("Hold").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Text("Hold").font(.orbitTag).foregroundStyle(OrbitStyle.ink2)
         }
         .accessibilityLabel(active ? "Stop SOS" : "Send SOS, hold for two seconds")
     }
@@ -315,7 +340,7 @@ struct CirclesSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Circles").font(.title.bold())
+                SheetTitle(title: "Circles")
                 TextField("New circle name, or paste an invite", text: $text)
                     .textFieldStyle(RoundedFieldStyle()).textInputAutocapitalization(.never)
                 Button(isInvite ? "Join circle" : "Create circle") {
@@ -326,10 +351,10 @@ struct CirclesSheet: View {
                 .buttonStyle(PillButtonStyle()).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
 
                 if let c = circle {
-                    Divider().padding(.vertical, 6)
-                    Text("Invite to \(c.name)").font(.headline)
+                    Hairline().padding(.vertical, 6)
+                    Text("Invite to \(c.name)").font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink)
                     Text("Invites are valid for 24 hours. Share them only with the person you're inviting.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.orbitCaption).foregroundStyle(OrbitStyle.ink3)
                     if let invite {
                         ShareLink(item: invite) { Label("Share invite", systemImage: "square.and.arrow.up") }
                             .buttonStyle(PillButtonStyle())
@@ -340,10 +365,10 @@ struct CirclesSheet: View {
                         .buttonStyle(PillButtonStyle())
                     }
                     Button("Leave \(c.name)", role: .destructive) { model.run { try $0.leaveCircle(circleId: c.id) }; dismiss() }
-                        .frame(maxWidth: .infinity).padding(.top, 4)
+                        .buttonStyle(DangerButtonStyle()).padding(.top, 4)
                 }
             }
-            .padding(24)
+            .padding(.horizontal, 19).padding(.top, 24).padding(.bottom, 27)
         }
     }
 }
@@ -358,28 +383,31 @@ struct PlacesSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Places").font(.title.bold())
+                SheetTitle(title: "Places")
                 Text("Get a notification when someone arrives or leaves. Checked on each phone, never on a server.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                ForEach(circle.places, id: \.id) { p in
-                    HStack {
-                        Image(systemName: "mappin.circle.fill").foregroundStyle(OrbitStyle.accent).font(.title3)
-                        VStack(alignment: .leading) {
-                            Text(p.name).fontWeight(.medium)
-                            Text("\(Int(p.radiusM)) m radius").font(.caption).foregroundStyle(.secondary)
+                    .font(.orbitCaption).foregroundStyle(OrbitStyle.ink3)
+                VStack(spacing: 0) {
+                    ForEach(Array(circle.places.enumerated()), id: \.element.id) { i, p in
+                        if i > 0 { Hairline() }
+                        HStack(spacing: 13) {
+                            PlaceTile()
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(p.name).font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink).lineLimit(1)
+                                Text("\(Int(p.radiusM)) m radius").font(.orbitCaption).foregroundStyle(OrbitStyle.ink3)
+                            }
+                            Spacer()
+                            Button { model.run { try $0.removePlace(circleId: circle.id, placeId: p.id) } } label: {
+                                Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(OrbitStyle.ink3)
+                                    .frame(width: 30, height: 30).background(Circle().fill(OrbitStyle.screen2))
+                            }.buttonStyle(.plain).accessibilityLabel("Remove \(p.name)")
                         }
-                        Spacer()
-                        Button { model.run { try $0.removePlace(circleId: circle.id, placeId: p.id) } } label: {
-                            Image(systemName: "xmark").font(.footnote.weight(.bold)).frame(width: 32, height: 32)
-                                .background(Circle().fill(Color(uiColor: .systemBackground)))
-                        }.buttonStyle(.plain).accessibilityLabel("Remove \(p.name)")
+                        .padding(.vertical, 9.5)
                     }
-                    .padding(12).background(RoundedRectangle(cornerRadius: 18).fill(OrbitStyle.card))
                 }
-                Divider().padding(.vertical, 6)
-                Text("Add a place at your current location").font(.headline)
+                Hairline().padding(.vertical, 6)
+                Text("Add a place at your current location").font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink)
                 TextField("Name (Home, School…)", text: $name).textFieldStyle(RoundedFieldStyle())
-                Text("Radius \(Int(radius)) m").font(.footnote).foregroundStyle(.secondary)
+                Text("Radius \(Int(radius)) m").font(.orbitCaption).foregroundStyle(OrbitStyle.ink3)
                 Slider(value: $radius, in: 50...1000).tint(OrbitStyle.accent)
                 Button("Add place") {
                     guard let me = model.client.myHistory(sinceMs: 0, simplifyM: 0).last else { model.error = "Waiting for your location"; return }
@@ -388,7 +416,7 @@ struct PlacesSheet: View {
                 }
                 .buttonStyle(PillButtonStyle())
             }
-            .padding(24)
+            .padding(.horizontal, 19).padding(.top, 24).padding(.bottom, 27)
         }
     }
 }
@@ -415,10 +443,12 @@ struct OrbitMapView: UIViewRepresentable {
         context.coordinator.map = map
         context.coordinator.myId = client.myId()
         context.coordinator.client = client
+        context.coordinator.members = members
         return map
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
+        context.coordinator.members = members
         map.removeAnnotations(map.annotations)
         map.removeOverlays(map.overlays.filter { $0 is MKCircle })
         for p in places { map.addOverlay(MKCircle(center: .init(latitude: p.lat, longitude: p.lon), radius: CLLocationDistance(p.radiusM))) }
@@ -460,6 +490,7 @@ struct OrbitMapView: UIViewRepresentable {
         var centered = false
         weak var map: MKMapView?
         var myId = ""
+        var members: [Member] = []
         var client: OrbitClient?
         private var recenterObserver: NSObjectProtocol?
 
@@ -508,7 +539,18 @@ struct OrbitMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
-            if annotation is MKUserLocation { return nil } // standard blue dot
+            if let u = annotation as? MKUserLocation {
+                // You: your own pin with two soft pulse rings (spec: live map).
+                let v = mapView.dequeueReusableAnnotationView(withIdentifier: "me") ?? MKAnnotationView(annotation: u, reuseIdentifier: "me")
+                v.annotation = u
+                let mine = members.first { $0.id == myId }
+                var paused = false
+                if let m = mine, case .paused = m.sharing { paused = true }
+                v.image = OrbitStyle.pin(id: myId, name: mine?.displayName ?? (UserDefaults.standard.string(forKey: "displayName") ?? "You"),
+                                         sos: mine?.sosActive ?? false, paused: paused, mine: true)
+                v.canShowCallout = false
+                return v
+            }
             guard let a = annotation as? MemberAnnotation, let m = a.member else { return nil }
             let v = mapView.dequeueReusableAnnotationView(withIdentifier: "member") ?? MKAnnotationView(annotation: a, reuseIdentifier: "member")
             v.annotation = a
@@ -523,16 +565,16 @@ struct OrbitMapView: UIViewRepresentable {
             if let t = overlay as? MKTileOverlay { return MKTileOverlayRenderer(tileOverlay: t) }
             if let l = overlay as? MKPolyline {
                 let r = MKPolylineRenderer(polyline: l)
-                r.strokeColor = UIColor(OrbitStyle.accent)
-                r.lineWidth = 6
+                r.strokeColor = UIColor(OrbitStyle.indigo)
+                r.lineWidth = 4
                 r.lineCap = .round
                 return r
             }
             if let c = overlay as? MKCircle {
                 let r = MKCircleRenderer(circle: c)
-                r.fillColor = UIColor(OrbitStyle.accent).withAlphaComponent(0.12)
-                r.strokeColor = UIColor(OrbitStyle.accent).withAlphaComponent(0.6)
-                r.lineWidth = 1.5
+                r.fillColor = OrbitStyle.accentUI.withAlphaComponent(0.16)
+                r.strokeColor = OrbitStyle.accentUI.withAlphaComponent(0.6)
+                r.lineWidth = 2
                 return r
             }
             return MKOverlayRenderer(overlay: overlay)

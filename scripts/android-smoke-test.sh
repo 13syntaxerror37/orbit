@@ -381,6 +381,30 @@ adb shell input keyevent KEYCODE_BACK
 sleep 2
 $FRIEND ok
 
+# 9c. Design screenshots in light and dark mode, to compare with
+#     design/mockups (no checks: a missing control only skips its picture).
+softtap() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null
+  b=$(python3 - "$1" <<'PY'
+import re,sys
+x=open('smoke/ui.xml').read()
+m=re.search(r'text="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(sys.argv[1]), x)
+print(f"{(int(m[1])+int(m[3]))//2} {(int(m[2])+int(m[4]))//2}" if m else "")
+PY
+)
+  [ -n "$b" ] && adb shell input tap $b && sleep 3; }
+design_shots() { # $1 = light|dark
+  front; sleep 2
+  adb exec-out screencap -p > smoke/d-$1-1-map.png
+  softtap "Places" && { adb exec-out screencap -p > smoke/d-$1-2-places.png; adb shell input keyevent KEYCODE_BACK; sleep 2; }
+  softtap "Invite" && { adb exec-out screencap -p > smoke/d-$1-8-invite.png; adb shell input keyevent KEYCODE_BACK; sleep 2; }
+  reveal "Smoke Test (you)" >/dev/null 2>&1 && TAPNEAR_SLEEP=4 tapnear "Trips" "Smoke Test (you)" && { adb exec-out screencap -p > smoke/d-$1-5-trips.png; adb shell input keyevent KEYCODE_BACK; sleep 2; }
+  return 0
+}
+design_shots light
+adb shell cmd uimode night yes; sleep 5
+design_shots dark
+adb shell cmd uimode night no; sleep 5
+
 # 11. Update from inside the app: a newer build is found, downloaded and
 #     installed, and the circle is still there afterwards.
 if [ -n "$NEXT" ]; then

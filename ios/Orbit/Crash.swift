@@ -219,42 +219,52 @@ struct CrashOverlay: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let left = Int64(incident.respondByMs) - Int64(ctx.date.timeIntervalSince1970 * 1000)
+            let total = max(Int64(incident.respondByMs) - Int64(incident.detectedMs), 1)
             let number = Emergency.number()
-            VStack(spacing: 16) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 52))
-                if incident.test { Text("TEST").font(.headline).tracking(4) }
-                if !incident.escalated {
-                    Text("Are you OK?").font(.system(size: 40, weight: .bold))
-                    Text("It looks like you were in a car crash. Your circle has been told.").multilineTextAlignment(.center)
-                    Text(mmss(left)).font(.system(size: 64, weight: .bold)).monospacedDigit()
-                    Text(incident.test ? "If you don't answer, Orbit asks your circle for help (test only, nothing is dialled)."
-                         : "If you don't answer, Orbit tells your circle you need help and offers to call \(number).")
-                        .multilineTextAlignment(.center)
-                    Spacer()
-                    Button("I'm OK") { model.crash.imOk() }
-                        .font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 64)
-                        .background(Capsule().fill(.white)).foregroundStyle(OrbitStyle.sos)
-                    Button("I need help") { model.crash.needHelp() }
-                        .font(.title3).frame(maxWidth: .infinity, minHeight: 56)
-                        .overlay(Capsule().stroke(.white, lineWidth: 2))
-                } else {
-                    Text("Your circle was asked to help").font(.system(size: 30, weight: .bold)).multilineTextAlignment(.center)
-                    Text("They can see your live location, how long you've been unresponsive, and can call you or emergency services.")
-                        .multilineTextAlignment(.center)
-                    Spacer()
-                    if !incident.test {
-                        Button { Emergency.call(number) } label: { Label("Call \(number)", systemImage: "phone.fill") }
-                            .font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 64)
-                            .background(Capsule().fill(.white)).foregroundStyle(OrbitStyle.sos)
+            let tint = incident.escalated ? OrbitStyle.sos : OrbitStyle.amber
+            ScrollView {
+                VStack(spacing: 0) {
+                    // Icon tile: 62 square, radius 19, amber at 18 % (mockup 04).
+                    Image(systemName: "car.fill").font(.system(size: 26, weight: .semibold)).foregroundStyle(tint)
+                        .frame(width: 62, height: 62).background(RoundedRectangle(cornerRadius: 19).fill(tint.opacity(0.18)))
+                    if incident.test {
+                        Text("TEST").font(.system(size: 12, weight: .bold)).tracking(3).foregroundStyle(tint)
+                            .padding(.horizontal, 10).padding(.vertical, 4).background(Capsule().fill(tint.opacity(0.14))).padding(.top, 12)
                     }
-                    Button("I'm OK now") { model.crash.imOk() }
-                        .font(.title3).frame(maxWidth: .infinity, minHeight: 56)
-                        .overlay(Capsule().stroke(.white, lineWidth: 2))
+                    if !incident.escalated {
+                        Text("Are you OK?").font(.orbitScreenTitle).tracking(-0.78).foregroundStyle(OrbitStyle.ink).padding(.top, 18)
+                        Text("It looks like you were in a car crash. Your circle has been told.")
+                            .font(.orbitBody).foregroundStyle(OrbitStyle.ink2).multilineTextAlignment(.center).padding(.top, 8)
+                        // Countdown ring: 110, 6 pt stroke, line-2 track, amber progress with round caps.
+                        ZStack {
+                            Circle().stroke(OrbitStyle.line2, lineWidth: 6)
+                            Circle().trim(from: 0, to: CGFloat(max(left, 0)) / CGFloat(total))
+                                .stroke(OrbitStyle.amber, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                            Text(mmss(left)).font(.orbitStatus).foregroundStyle(OrbitStyle.ink)
+                        }
+                        .frame(width: 110, height: 110).padding(.top, 26)
+                        Text(incident.test ? "If you don't answer, Orbit asks your circle for help (test only, nothing is dialled)."
+                             : "If you don't answer, Orbit tells your circle you need help and offers to call \(number).")
+                            .font(.orbitCaption).foregroundStyle(OrbitStyle.ink3).multilineTextAlignment(.center).padding(.top, 22)
+                        Button("I'm OK") { model.crash.imOk() }.buttonStyle(PillButtonStyle()).padding(.top, 26)
+                        Button("I need help") { model.crash.needHelp() }.buttonStyle(DangerButtonStyle()).padding(.top, 10)
+                    } else {
+                        Text("Your circle was asked to help").font(.orbitScreenTitle).tracking(-0.78).foregroundStyle(OrbitStyle.ink)
+                            .multilineTextAlignment(.center).padding(.top, 18)
+                        Text("They can see your live location, how long you've been unresponsive, and can call you or emergency services.")
+                            .font(.orbitBody).foregroundStyle(OrbitStyle.ink2).multilineTextAlignment(.center).padding(.top, 8)
+                        if !incident.test {
+                            Button { Emergency.call(number) } label: { Label("Call \(number)", systemImage: "phone.fill") }
+                                .buttonStyle(PillButtonStyle(color: OrbitStyle.sos)).padding(.top, 32)
+                        }
+                        Button("I'm OK now") { model.crash.imOk() }.buttonStyle(SecondaryButtonStyle()).padding(.top, incident.test ? 32 : 10)
+                    }
                 }
+                .padding(.horizontal, 31).padding(.top, 72).padding(.bottom, 24)
             }
-            .foregroundStyle(.white).padding(28).padding(.top, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(OrbitStyle.sos.ignoresSafeArea())
+            .background(OrbitStyle.screen.ignoresSafeArea())
         }
     }
 }
@@ -290,7 +300,7 @@ struct CrashPanel: View {
             Text((k.phase == .checking ? "Possible car crash" : k.phase == .needsHelp ? "Not responding after a possible crash" : "Said they're OK after a crash alert") + (k.test ? " (test)" : ""))
                 .fontWeight(.bold).foregroundStyle(ok ? .green : OrbitStyle.sos)
             if !ok {
-                Text("Unresponsive for \(mmss(now - Int64(k.detectedMs)))").font(.title2.bold()).monospacedDigit().foregroundStyle(OrbitStyle.sos)
+                Text("Unresponsive for \(mmss(now - Int64(k.detectedMs)))").font(.orbitStatus).foregroundStyle(OrbitStyle.sos)
                 if let phone = member.phone {
                     HStack {
                         HelpButton(title: "Call \(first)", icon: "phone.fill") { Emergency.call(phone) }
@@ -322,8 +332,8 @@ struct HelpButton: View {
         Button(action: action) {
             Label(title, systemImage: icon).font(.subheadline.weight(.semibold)).lineLimit(1)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(Capsule().fill(strong ? OrbitStyle.sos : OrbitStyle.accent.opacity(0.14)))
-                .foregroundStyle(strong ? .white : OrbitStyle.accent)
+                .background(Capsule().fill(strong ? OrbitStyle.sos : OrbitStyle.screen))
+                .foregroundStyle(strong ? Color.white : OrbitStyle.ink)
         }
         .buttonStyle(.plain)
     }
@@ -351,7 +361,7 @@ struct EmergencyHelpSheet: View {
                 if let address { Text(address).font(.title2.bold()) }
                 if let f = member.lastFix { Text(String(format: "GPS: %.5f, %.5f", f.lat, f.lon)).font(.title3) }
                 Text("Possible car crash. \(member.displayName) hasn't responded.")
-                Text("The full message with a map link is copied. Paste it into a text if they ask.").font(.footnote).foregroundStyle(.secondary)
+                Text("The full message with a map link is copied. Paste it into a text if they ask.").font(.orbitCaption).foregroundStyle(OrbitStyle.ink3)
                 Button { Emergency.call(number) } label: { Label("Call \(number) now", systemImage: "phone.fill") }
                     .buttonStyle(PillButtonStyle(color: OrbitStyle.sos))
             }
@@ -381,17 +391,18 @@ struct SafetySheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Safety").font(.title.bold())
+                SheetTitle(title: "Safety")
                 Toggle(isOn: Binding(get: { enabled }, set: { v in enabled = v; let c = model.client; Task.detached { try? c.setCrashDetection(enabled: v) } })) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Crash detection").fontWeight(.semibold)
+                        Text("Crash detection").font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink)
                         Text("While you're in a moving car, Orbit watches for a crash. If it detects one it alarms and asks if you're OK, and tells your circles with your location, even if sharing is paused. With no answer in 60 seconds it asks them to help and offers to call emergency services.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.orbitCaption).foregroundStyle(OrbitStyle.ink3)
                     }
                 }
-                Divider()
-                Text("Your phone number").fontWeight(.semibold)
-                Text("Shared end-to-end encrypted with your circles so they can call or text you after a crash alert.").font(.footnote).foregroundStyle(.secondary)
+                .tint(OrbitStyle.accent)
+                Hairline()
+                Text("Your phone number").font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink)
+                Text("Shared end-to-end encrypted with your circles so they can call or text you after a crash alert.").font(.orbitCaption).foregroundStyle(OrbitStyle.ink3)
                 TextField("Phone number", text: $phone).textFieldStyle(RoundedFieldStyle()).keyboardType(.phonePad)
                 if let error { Text(error).font(.footnote).foregroundStyle(OrbitStyle.sos) }
                 Button("Save phone number") {
@@ -401,30 +412,30 @@ struct SafetySheet: View {
                         catch { await MainActor.run { self.error = "That doesn't look like a phone number" } }
                     }
                 }.buttonStyle(PillButtonStyle())
-                Divider()
-                Text("Try it").fontWeight(.semibold)
-                Text("Runs the real alert. Your circles see it marked as a test, and nothing is dialled.").font(.footnote).foregroundStyle(.secondary)
-                Button("Test crash alert") { model.crash.startTest(); dismiss() }.buttonStyle(PillButtonStyle(color: OrbitStyle.sos))
-                Divider()
-                Text("Relay server").fontWeight(.semibold)
-                Text("The .onion address of your relay. Everyone in a circle must use the same one.").font(.footnote).foregroundStyle(.secondary)
+                Hairline()
+                Text("Try it").font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink)
+                Text("Runs the real alert. Your circles see it marked as a test, and nothing is dialled.").font(.orbitCaption).foregroundStyle(OrbitStyle.ink3)
+                Button("Test crash alert") { model.crash.startTest(); dismiss() }.buttonStyle(SecondaryButtonStyle())
+                Hairline()
+                Text("Relay server").font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink)
+                Text("The .onion address of your relay. Everyone in a circle must use the same one.").font(.orbitCaption).foregroundStyle(OrbitStyle.ink3)
                 TextField("Relay address", text: $relay).textFieldStyle(RoundedFieldStyle())
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                 let clean = normalizeRelayAddress(input: relay)
                 Button("Use this relay") {
                     if let clean { UserDefaults.standard.set(clean, forKey: "relay"); relaySaved = true }
-                }.buttonStyle(PillButtonStyle()).disabled(clean == nil || clean == AppModel.relay)
+                }.buttonStyle(SecondaryButtonStyle()).disabled(clean == nil || clean == AppModel.relay)
                 if AppModel.relay.hasSuffix(".onion"), let link = relayLink(relay: AppModel.relay), let url = URL(string: link) {
                     ShareLink(item: url, message: Text("Join me on Orbit. Tap to set it up (you'll only need to enter your name):")) {
-                        Text("Share setup link")
+                        Text("Share setup link").font(.orbitButton).foregroundStyle(OrbitStyle.accentInk).frame(maxWidth: .infinity, minHeight: 44)
                     }
                 }
                 if relaySaved {
                     Text("Saved. Close Orbit from the app switcher and open it again to connect to the new relay.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.orbitCaption).foregroundStyle(OrbitStyle.ink3)
                 }
             }
-            .padding(24)
+            .padding(.horizontal, 19).padding(.top, 24).padding(.bottom, 27)
         }
         .onAppear { enabled = model.client.crashDetectionEnabled(); phone = model.client.myPhone() ?? "" }
     }
