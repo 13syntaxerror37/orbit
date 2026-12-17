@@ -403,19 +403,20 @@ if [ -n "${ORBIT_ONION:-}" ]; then
 
   # 7b. Map speed test over Tor, from an empty tile cache: zoom and pan like
   #     a person and time each step until the screen is sharp. Report only.
+  #     A phone-sized screen (1080x2400, 420 dpi) so it loads as many tiles
+  #     as a real phone; the app starts cold with no tiles saved.
+  adb shell wm size 1080x2400; adb shell wm density 420; sleep 3
   adb shell am force-stop app.orbit
   adb shell "run-as app.orbit rm -rf files/tiles"
   adb logcat -c
-  front
-  wait_for 120 has_tiles || true
-  sleep 3
-  adb shell am start -n app.orbit/.MainActivity -f 0x20000000 --ez orbit_map_bench true >/dev/null
+  adb shell am start -n app.orbit/.MainActivity --ez orbit_map_bench true >/dev/null
   for _ in $(seq 1 60); do adb logcat -d -s OrbitBench | grep -q "DONE" && break; sleep 10; done
   adb exec-out screencap -p > smoke/7b-map-speed.png
   echo "=== MAP SPEED OVER TOR (cold cache) ==="
   adb logcat -d -s OrbitBench | grep -E "START|STEP|DONE|net:|before:" | sed 's/.*OrbitBench: //' | tee smoke/map-speed.txt
   adb logcat -d -s OrbitTiles | tail -5
   echo "======================================="
+  adb shell wm size reset; adb shell wm density reset; sleep 3
 fi
 
 # 10. Location not allowed: a "Fix in Settings" banner opens Orbit's settings page.

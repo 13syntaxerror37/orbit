@@ -43,11 +43,24 @@ object MapBench {
         Step("zoom out z14", 14.0),
     )
 
-    suspend fun run() {
+    /** [coldStartNs]: when the app was launched, to time the first screen from a cold start. */
+    suspend fun run(coldStartNs: Long? = null) {
         if (running || !Emergency.testMode) return
         running = true
         try {
-            val m = map ?: return
+            var m = map
+            while (m == null) { delay(50); m = map }
+            if (coldStartNs != null) {
+                var ok = false
+                while (!ok && System.nanoTime() - coldStartNs < 60_000_000_000L) {
+                    delay(100)
+                    ok = withContext(Dispatchers.Main) { m.width > 0 && allSharp(m) }
+                }
+                val ms = (System.nanoTime() - coldStartNs) / 1_000_000
+                Log.i("OrbitBench", "STEP cold start to sharp map: ${if (ok) "$ms ms" else "not done after 60 s"}")
+                Log.i("OrbitBench", "  net: " + runCatching { OrbitApp.instance.client.tileStats() }.getOrDefault("?"))
+                delay(2000)
+            }
             val start = withContext(Dispatchers.Main) { m.mapCenter.let { GeoPoint(it.latitude, it.longitude) } }
             var center = start
             val times = mutableListOf<Long>()
@@ -100,7 +113,8 @@ object MapBench {
         val cache = m.tileProvider.tileCache
         for (x in tx(bb.lonWest)..tx(bb.lonEast)) for (y in ty(bb.latNorth)..ty(bb.latSouth)) {
             val d = cache.getMapTile(MapTileIndex.getTileIndex(z, x, y)) ?: return false
-            if (ExpirableBitmapDrawable.isDrawableExpired(d)) return false
+            // Not a blurry stand-in or a tile osmdroid scaled from another zoom.
+            if (ExpirableBitmapDrawable.getState(d) != ExpirableBitmapDrawable.UP_TO_DATE) return false
         }
         return true
     }

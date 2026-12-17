@@ -84,7 +84,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val created = System.nanoTime()
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra("orbit_map_bench", false) == true) lifecycleScope.launch { MapBench.run(coldStartNs = created) }
         enableEdgeToEdge()
         Configuration.getInstance().userAgentValue = "orbit" // osmdroid never fetches by itself here
         val invite = intent?.data?.toString()?.takeIf { it.startsWith("orbit1:") }
