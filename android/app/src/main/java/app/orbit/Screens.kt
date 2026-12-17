@@ -117,6 +117,7 @@ fun SettingsPage(circle: CircleSummary?, close: () -> Unit, onPause: () -> Unit,
         Group {
             GroupRow("Privacy & data", "Location history, relay server, app version", icon = Icons.Outlined.Lock, chevron = true, onClick = onPrivacy)
         }
+        OfflineMaps()
     }
     if (editPhone) PhoneDialog(phone ?: "", close = { editPhone = false }) { phone = it }
 }
@@ -537,4 +538,28 @@ fun SosActiveScreen(circles: List<CircleSummary>, startedMs: Long?, onStop: () -
             Text("Location updates every few seconds over Tor", color = Color.White.copy(alpha = 0.55f), fontSize = 12.5.sp)
         }
     }
+}
+
+/** Settings > Offline maps: the region maps on this phone, each with Delete. */
+@Composable
+private fun OfflineMaps() {
+    var items by remember { mutableStateOf(MapEngine.downloaded()) }
+    val region by MapEngine.region.collectAsState()
+    LaunchedEffect(region) { items = MapEngine.downloaded() }
+    SectionHeader("Offline maps")
+    Group {
+        if (items.isEmpty()) {
+            GroupRow("No region maps yet", "Move the map to a place and tap Download on the card.", icon = Icons.Outlined.Place)
+        }
+        items.forEachIndexed { i, it ->
+            GroupRow(it.name, "${(it.totalSize + 500_000) / 1_000_000} MB", icon = Icons.Outlined.Place, divider = i > 0,
+                action = "Delete", actionColor = OrbitColors.Sos,
+                onClick = { MapEngine.delete(it.id); items = MapEngine.downloaded() })
+        }
+    }
+    Text(
+        "Maps are drawn on your phone from OpenStreetMap data, so looking around the map sends nothing. " +
+            "Map files download through Tor. Map data © OpenStreetMap contributors. Map engine: CoMaps.",
+        style = OrbitType.caption, color = Orbit.c.ink3, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+    )
 }

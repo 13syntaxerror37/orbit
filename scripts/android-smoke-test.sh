@@ -8,9 +8,9 @@ NEXT=${2:-}   # the same app with a higher version number, to test updating
 mkdir -p smoke
 # Local relay port: change it when another test on this machine already uses 8080.
 RP=${ORBIT_RELAY_PORT:-8080}
-# Same tile source as the production relay (scripts/setup-relay.sh).
+# Same geocoder as the production relay (scripts/setup-relay.sh). Map files
+# no longer come from the relay: the app downloads them over Tor (step 7).
 ./target/debug/orbit-relay --listen 0.0.0.0:$RP \
-  --tiles 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' \
   --geocode 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lon}&zoom=18' > smoke/relay.log 2>&1 &
 RELAY=$!
 fail() { echo "SMOKE TEST FAILED: $1"; adb logcat -d > smoke/logcat.txt; grep -A25 "FATAL EXCEPTION" smoke/logcat.txt | head -60; kill $RELAY ${UPDATES:-}; exit 1; }
@@ -203,13 +203,11 @@ seen "Your circle was asked" && fail "crash alert did not close"
 adb shell pidof app.orbit || fail "app died during crash alert"
 
 # Helpers for the map checks.
-tiles() { adb shell "run-as app.orbit sh -c 'ls -R files/tiles 2>/dev/null | grep -c png'" | tr -d '\r'; }
 wait_for() { # wait_for <seconds> <command...>: retry every 10 s
   local t=$1; shift
   for _ in $(seq 1 $((t / 10))); do "$@" && return 0; sleep 10; done
   return 1
 }
-has_tiles() { [ "$(tiles)" -gt 0 ] 2>/dev/null; }
 front() { timeout 60 adb shell am start -W -n app.orbit/.MainActivity >/dev/null; sleep 3; }
 # Open Settings. A tap can be lost while another sheet is closing.
 open_safety() {
@@ -252,11 +250,14 @@ use_relay() {
   adb shell pidof app.orbit || timeout 60 adb shell am start -W -n app.orbit/.MainActivity
 }
 
-# 5. Map tiles over the plain local relay: the map must actually draw tiles.
-wait_for 90 has_tiles || { adb exec-out screencap -p > smoke/5-no-tiles.png; tail -20 smoke/relay.log; fail "no map tiles over the local relay"; }
-sleep 5
+# 5. The offline map engine (CoMaps) starts and shows its map card. Map files
+#    download only through Tor, so with this plain local relay the world map
+#    can't download yet (step 7 downloads it over Tor).
+mapcard() { seen "world map" || seen "Map of " || seen "Downloading "; }
+wait_for 90 mapcard || { adb exec-out screencap -p > smoke/5-no-map.png; fail "map engine did not start (no map card)"; }
+adb shell pidof app.orbit || fail "app died starting the map engine"
+sleep 3
 adb exec-out screencap -p > smoke/5-map-local.png
-echo "tiles over local relay: $(tiles)"
 
 # 5b. Your own location: blue dot + recenter button, and your card shows a place, not "Waiting for location".
 wait_for 60 seen "Center on my location" || { adb exec-out screencap -p > smoke/5b-no-location.png; fail "own location never reached the map (no blue dot)"; }
@@ -518,47 +519,41 @@ if [ -n "$NEXT" ]; then
   echo "updated in place: $OLD -> $(vcode)"
 fi
 
-# 6. A relay with no tiles (the deployed Oracle relay as it is today) must
-#    show the "Map tiles aren't loading" message, not a silent blank grid.
-if [ -n "${ORBIT_NO_TILES_RELAY:-}" ]; then
-  use_relay "$ORBIT_NO_TILES_RELAY"
-  # Clear the tile cache only now: opening the app (above) preloads tiles
-  # around you from the old, working relay, which would hide the problem.
-  adb shell am force-stop app.orbit
-  adb shell "run-as app.orbit rm -rf files/tiles"
-  front
-  wait_for 300 seen "Map tiles aren" || { adb exec-out screencap -p > smoke/6-no-hint.png; fail "no hint when the relay has no tiles"; }
-  adb exec-out screencap -p > smoke/6-hint.png
-fi
-
-# 7. End to end over Tor: an onion service in front of a relay with tiles.
-#    The app talks to it only through Arti, like on a real phone.
+# 7. End to end over Tor: an onion service in front of the relay. The app
+#    talks to it only through Arti, like on a real phone, and the map engine
+#    downloads the world map and the map of the area on screen through Tor too.
 if [ -n "${ORBIT_ONION:-}" ]; then
-  adb shell "run-as app.orbit rm -rf files/tiles"
   adb emu geo fix -122.4194 37.7749
   use_relay "$ORBIT_ONION"
-  wait_for 360 has_tiles || { adb exec-out screencap -p > smoke/7-no-tiles.png; adb logcat -d | grep -i "orbit" | tail -40; fail "no map tiles over Tor"; }
-  sleep 20
+  front
+  world_ready() {
+    seen "Download the world map" && tap "Download"
+    seen "world map didn" && tap "Try again"
+    seen "world map" && return 1
+    return 0
+  }
+  wait_for 900 world_ready || { adb exec-out screencap -p > smoke/7-no-world.png; adb logcat -d | grep -iE "orbit|organicmaps|downloader" | tail -60; fail "world map did not download over Tor"; }
+  adb exec-out screencap -p > smoke/7a-world-tor.png
+  # Zoomed in on you: the card offers the map of the region you're in.
+  tapdesc "Center on my location"
+  wait_for 120 seen "Map of " || { adb exec-out screencap -p > smoke/7-no-region.png; fail "no region download card"; }
+  adb exec-out screencap -p > smoke/7b-region-card.png
+  tap "Download"
+  region_done() { seen "didn't download" && tap "Retry"; ! seen "Map of " && ! seen "Downloading "; }
+  wait_for 900 region_done || { adb exec-out screencap -p > smoke/7-region-stuck.png; adb logcat -d | grep -iE "organicmaps|downloader" | tail -60; fail "region map did not download over Tor"; }
+  sleep 10
   adb exec-out screencap -p > smoke/7-map-tor.png
-  seen "Map tiles aren" && fail "tile hint shown although tiles load over Tor"
-  echo "tiles over Tor: $(tiles)"
-
-  # 7b. Map speed test over Tor, from an empty tile cache: zoom and pan like
-  #     a person and time each step until the screen is sharp. Report only.
-  #     A phone-sized screen (1080x2400, 420 dpi) so it loads as many tiles
-  #     as a real phone; the app starts cold with no tiles saved.
-  adb shell wm size 1080x2400; adb shell wm density 420; sleep 3
-  adb shell am force-stop app.orbit
-  adb shell "run-as app.orbit rm -rf files/tiles"
-  adb logcat -c
-  adb shell am start -n app.orbit/.MainActivity --ez orbit_map_bench true >/dev/null
-  for _ in $(seq 1 60); do adb logcat -d -s OrbitBench | grep -q "DONE" && break; sleep 10; done
-  adb exec-out screencap -p > smoke/7b-map-speed.png
-  echo "=== MAP SPEED OVER TOR (cold cache) ==="
-  adb logcat -d -s OrbitBench | grep -E "START|STEP|DONE|net:|before:" | sed 's/.*OrbitBench: //' | tee smoke/map-speed.txt
-  adb logcat -d -s OrbitTiles | tail -5
-  echo "======================================="
-  adb shell wm size reset; adb shell wm density reset; sleep 3
+  # Dark mode: the map follows Orbit's appearance setting (Settings > Appearance).
+  open_safety
+  for _ in 1 2 3; do seen 'text="Dark"' && break; adb shell input swipe $((W / 2)) $((H * 80 / 100)) $((W / 2)) $((H * 45 / 100)) 300; sleep 1; done
+  tap "Dark"
+  adb shell input keyevent KEYCODE_BACK; sleep 4
+  adb exec-out screencap -p > smoke/7d-map-dark.png
+  open_safety
+  for _ in 1 2 3; do seen 'text="System"' && break; adb shell input swipe $((W / 2)) $((H * 80 / 100)) $((W / 2)) $((H * 45 / 100)) 300; sleep 1; done
+  tap "System"
+  adb shell input keyevent KEYCODE_BACK; sleep 2
+  adb shell "run-as app.orbit sh -c 'ls -R . 2>/dev/null | grep -c mwm'" | tr -d '\r' | sed 's/^/mwm files in app storage: /'
 fi
 
 # 10. Location not allowed: a "Fix in Settings" banner opens Orbit's settings page.

@@ -21,12 +21,12 @@ can pause or leave at any time. A pause shows the circle "Paused"; the app never
 | On-demand live mode ("Live" button: 5 min of fast updates, the person is told) | Google Maps, Zenly | `request_live` |
 | Location history, simplified (Douglas–Peucker), retention setting, one-tap delete; your own history stays on your phone | Google Timeline | `geo.rs`, `client.rs` |
 | Timed pause (e.g. 1 hour) with auto-resume | Google Maps sharing | `pause_sharing` |
-| Map tiles fetched over Tor, so no tile server sees where you are looking | (new) | relay `--tiles` |
+| Offline OpenStreetMap maps (CoMaps engine): drawn on the phone, so looking around sends nothing; map files download over Tor; dark map follows the app theme | Organic Maps / CoMaps | Android `OrbitMapView.kt`, `comaps/` (iOS still uses Tor tiles from the relay) |
 
 ## Architecture
 
 ```
- Android (Kotlin/Compose)        iOS (SwiftUI/MapKit)
+ Android (Kotlin/Compose + CoMaps) iOS (SwiftUI/MapKit)
         │  UniFFI (JNA)                │  UniFFI (xcframework)
         └──────────────┬───────────────┘
                  orbit-core (Rust)

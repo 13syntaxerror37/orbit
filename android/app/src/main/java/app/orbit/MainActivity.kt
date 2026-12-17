@@ -50,24 +50,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.em
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.MapTileProviderArray
-import org.osmdroid.tileprovider.modules.MapTileModuleProviderBase
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
-import org.osmdroid.views.overlay.Polygon
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
-import org.osmdroid.util.BoundingBox
 import uniffi.orbit.Trip
 import uniffi.orbit.CrashPhase
 import uniffi.orbit.CircleSummary
@@ -89,12 +80,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val created = System.nanoTime()
         super.onCreate(savedInstanceState)
-        if (intent?.getBooleanExtra("orbit_map_bench", false) == true) lifecycleScope.launch { MapBench.run(coldStartNs = created) }
         Appearance.load(this)
         enableEdgeToEdge()
-        Configuration.getInstance().userAgentValue = "orbit" // osmdroid never fetches by itself here
         val invite = intent?.data?.toString()?.takeIf { it.startsWith("orbit1:") }
         // Setup link (orbit://relay/<address>): fills in the relay for you.
         val linkedRelay = intent?.data?.toString()?.let { relayFromLink(it) }
@@ -134,7 +122,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra("orbit_map_bench", false)) { lifecycleScope.launch { MapBench.run() }; return }
         // A setup or invite link tapped while Orbit is open: handle it like a fresh launch.
         val d = intent.data?.toString() ?: return
         if (d.startsWith("orbit1:") || relayFromLink(d) != null) { setIntent(intent); recreate() }
@@ -152,9 +139,6 @@ class MainActivity : ComponentActivity() {
         CrashGuard.refresh(this)
         Updater.onAppOpened(this)
         io { app.client.setNetworkActive(true); app.events.publish(this, app.client.sync(now())) }
-        // Only while Orbit is open: load the map around you ahead of time
-        // (skipped when already cached, so repeat opens cost nothing).
-        io { ownLastPoint(this)?.let { app.client.prefetchTiles(it.latitude, it.longitude, 16u) } }
     }
 
     private fun locationProblem(): String? {
@@ -284,6 +268,7 @@ class MainActivity : ComponentActivity() {
         var shownTrip by remember { mutableStateOf<Trip?>(null) }
         val me by app.events.myLocation.collectAsState()
         var recenter by remember { mutableIntStateOf(0) }
+        var bottomPx by remember { mutableIntStateOf(0) }
         LaunchedEffect(Unit) {
             withContext(Dispatchers.IO) {
                 app.events.circles.value = app.client.circles()
@@ -311,14 +296,10 @@ class MainActivity : ComponentActivity() {
         val problemNow by locationProblem.collectAsState()
 
             Box(Modifier.fillMaxSize()) {
-                OrbitMap(circle, focus, shownTrip, me, recenter)
-                var tilesBroken by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        tilesBroken = TorTileProvider.failed >= 4 && TorTileProvider.loaded == 0
-                        kotlinx.coroutines.delay(2_000)
-                    }
-                }
+                val dens = LocalDensity.current
+                val statusTop = WindowInsets.statusBars.getTop(dens)
+                OrbitMap(circle, focus, shownTrip, me, recenter, topPx = statusTop + with(dens) { (topPad + 8.dp).roundToPx() }, bottomPx = bottomPx,
+                    onMemberTap = { focus = it; shownTrip = null })
                 // Location off: one tap to the right Settings screen. (Some
                 // phones, e.g. with a screen overlay app, block the Allow
                 // buttons in the system prompt; Settings always works.)
@@ -340,14 +321,6 @@ class MainActivity : ComponentActivity() {
                             Text("Fix in Settings", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
-                }
-                val bench by MapBench.result.collectAsState()
-                bench?.let { text ->
-                    Surface(
-                        onClick = { MapBench.result.value = null },
-                        shape = RoundedCornerShape(16.dp), color = Color(0xEE263238),
-                        modifier = Modifier.align(Alignment.Center).padding(16.dp),
-                    ) { Text(text, Modifier.padding(12.dp), color = Color.White, style = MaterialTheme.typography.bodySmall) }
                 }
                 // What a button just did: a notification-style card (spec: 90 % wide, radius 19, glass, accent icon tile).
                 val shown by noticeText.collectAsState()
@@ -373,22 +346,6 @@ class MainActivity : ComponentActivity() {
                     Modifier.align(Alignment.TopCenter).statusBarsPadding()
                         .padding(top = (if (problem != null) topPad + 72.dp else topPad) + (if (shown != null) 60.dp else 0.dp), start = 16.dp, end = 16.dp),
                 )
-                if (tilesBroken) {
-                    Surface(
-                        onClick = { open("privacy") },
-                        shape = RoundedCornerShape(19.dp), color = Orbit.c.screen, shadowElevation = 6.dp,
-                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
-                    ) {
-                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Map tiles aren't loading", style = OrbitType.rowTitle, color = Orbit.c.ink)
-                            Text(
-                                "Your relay isn't serving map tiles. Locations still work. Tap to set a relay that has maps turned on." +
-                                    (TorTileProvider.lastError?.let { "\n\n($it)" } ?: ""),
-                                style = OrbitType.caption, color = Orbit.c.ink2,
-                            )
-                        }
-                    }
-                }
                 // Floating top bar, just under the status bar: see-through circle chip,
                 // Safety, and the always-visible sharing status.
                 Column(
@@ -429,7 +386,8 @@ class MainActivity : ComponentActivity() {
                 }
                 // Fixed bottom sheet (not draggable) with the recenter button
                 // always just above it, never underneath.
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onGloballyPositioned { bottomPx = it.size.height }, horizontalAlignment = Alignment.End) {
+                    MapStatusCard(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).fillMaxWidth())
                     Surface(
                         onClick = { focus = null; shownTrip = null; recenter++ },
                         enabled = me != null,
@@ -729,160 +687,23 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun OrbitMap(circle: CircleSummary?, focus: Member?, trip: Trip?, me: android.location.Location?, recenter: Int) {
-        // Open on yourself once; after that only the recenter button moves the map to you.
-        var centered by remember { mutableStateOf(false) }
-        var handledRecenter by remember { mutableIntStateOf(0) }
-        val zoomedTrip = remember { arrayOfNulls<Trip>(1) }
+    private fun OrbitMap(circle: CircleSummary?, focus: Member?, trip: Trip?, me: android.location.Location?, recenter: Int,
+                         topPx: Int, bottomPx: Int, onMemberTap: (Member) -> Unit) {
         val myId = remember { runCatching { app.client.myId() }.getOrDefault("") }
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                val provider = MapTileProviderArray(TorTileProvider.SOURCE, null, arrayOf<MapTileModuleProviderBase>(TorTileProvider()))
-                MapView(ctx, provider).also { MapBench.map = it }.apply {
-                    setMultiTouchControls(true)
-                    zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-                    isTilesScaledToDpi = true
-                    // Start on your own last position; with none yet, show the
-                    // whole world rather than open ocean at 0,0.
-                    val own = ownLastPoint(ctx)
-                    controller.setZoom(if (own != null) 15.0 else 3.0)
-                    controller.setCenter(own ?: GeoPoint(30.0, 0.0))
-                    // Keep more decoded tiles in memory, so panning back is instant.
-                    tileProvider.ensureCapacity(160)
-                    // One world only: no copies side by side or above and below, and
-                    // no zooming out past the point where the world fills the screen.
-                    isHorizontalMapRepetitionEnabled = false
-                    isVerticalMapRepetitionEnabled = false
-                    setScrollableAreaLimitLatitude(MapView.getTileSystem().maxLatitude, MapView.getTileSystem().minLatitude, 0)
-                    setScrollableAreaLimitLongitude(MapView.getTileSystem().minLongitude, MapView.getTileSystem().maxLongitude, 0)
-                    addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
-                        val w = r - l; val h = b - t
-                        if (w <= 0 || h <= 0) return@addOnLayoutChangeListener
-                        // Tiles are 256 px scaled to the screen density; the world is 256 · 2^z of them across.
-                        val tile = 256.0 * v.resources.displayMetrics.density
-                        val fill = Math.log(maxOf(w, h) / tile) / Math.log(2.0)
-                        minZoomLevel = fill.coerceAtLeast(0.0)
-                        if (zoomLevelDouble < minZoomLevel) controller.setZoom(minZoomLevel)
-                    }
-                    // When the map stops moving, load the tiles around the screen
-                    // and one zoom level in and out, so the next move is instant.
-                    val settle = Runnable {
-                        val bb = boundingBox
-                        val z = zoomLevelDouble.toInt().coerceIn(0, 19)
-                        io { app.client.prefetchView(z.toUByte(), bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest) }
-                    }
-                    addMapListener(org.osmdroid.events.DelayedMapListener(object : org.osmdroid.events.MapListener {
-                        override fun onScroll(e: org.osmdroid.events.ScrollEvent?): Boolean { removeCallbacks(settle); postDelayed(settle, 50); return false }
-                        override fun onZoom(e: org.osmdroid.events.ZoomEvent?): Boolean { removeCallbacks(settle); postDelayed(settle, 50); return false }
-                    }, 300))
-                }
-            },
-            update = { map ->
-                map.overlays.clear()
-                // Places: a soft teal ring for each geofence.
-                val placeColor = OrbitColors.Accent.toArgb()
-                circle?.places?.forEach { pl ->
-                    map.overlays.add(Polygon(map).apply {
-                        points = Polygon.pointsAsCircle(GeoPoint(pl.lat, pl.lon), pl.radiusM.toDouble())
-                        fillPaint.color = androidx.core.graphics.ColorUtils.setAlphaComponent(placeColor, 30)
-                        outlinePaint.color = androidx.core.graphics.ColorUtils.setAlphaComponent(placeColor, 140)
-                        outlinePaint.strokeWidth = 2f * map.resources.displayMetrics.density
-                        title = pl.name
-                        setOnClickListener { _, _, _ -> false }
-                    })
-                }
-                circle?.members?.forEach { m ->
-                    val f = m.lastFix ?: return@forEach
-                    if (m.id == myId && me != null) return@forEach // you are the blue dot
-                    map.overlays.add(Marker(map).apply {
-                        position = GeoPoint(f.lat, f.lon)
-                        title = m.displayName
-                        icon = AvatarMarker.drawable(map.resources, m.id, m.displayName, m.sosActive, m.sharing is SharingState.Paused)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    })
-                }
-                me?.let { loc ->
-                    val p = GeoPoint(loc.latitude, loc.longitude)
-                    // You: your own pin with two soft pulse rings (spec: live map).
-                    val mine = circle?.members?.firstOrNull { it.id == myId }
-                    val myName = mine?.displayName ?: map.context.getSharedPreferences("orbit", android.content.Context.MODE_PRIVATE).getString("display_name", null) ?: "You"
-                    val myColor = OrbitColors.forId(myId).toArgb()
-                    if (loc.hasAccuracy() && loc.accuracy > 15f) {
-                        map.overlays.add(Polygon(map).apply {
-                            points = Polygon.pointsAsCircle(p, loc.accuracy.toDouble())
-                            fillPaint.color = androidx.core.graphics.ColorUtils.setAlphaComponent(myColor, 36)
-                            outlinePaint.color = androidx.core.graphics.ColorUtils.setAlphaComponent(myColor, 90)
-                            outlinePaint.strokeWidth = 2f
-                            setOnClickListener { _, _, _ -> false }
-                        })
-                    }
-                    map.overlays.add(Marker(map).apply {
-                        position = p
-                        title = "You"
-                        icon = AvatarMarker.drawable(map.resources, myId, myName, mine?.sosActive == true,
-                            mine?.sharing is SharingState.Paused, mine = true)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    })
-                }
-                if (trip != null && trip.path.size >= 2) {
-                    val pts = trip.path.map { GeoPoint(it.lat, it.lon) }
-                    map.overlays.add(0, Polyline(map).apply {
-                        setPoints(pts)
-                        outlinePaint.color = OrbitColors.Indigo.toArgb()
-                        outlinePaint.strokeWidth = 4f * map.resources.displayMetrics.density
-                        outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
-                    })
-                    // Fit the route once per trip. Worked out by hand: osmdroid's
-                    // zoomToBoundingBox misplaces the map for a straight north-south
-                    // route (zero width) or before the map has its size.
-                    if (zoomedTrip[0] !== trip) {
-                        zoomedTrip[0] = trip
-                        val north = pts.maxOf { it.latitude }; val south = pts.minOf { it.latitude }
-                        val east = pts.maxOf { it.longitude }; val west = pts.minOf { it.longitude }
-                        val midLat = (north + south) / 2
-                        val span = maxOf(north - south, (east - west) * Math.cos(Math.toRadians(midLat)), 0.003) * 1.6
-                        val zoom = (Math.log(360.0 / span) / Math.log(2.0)).coerceIn(3.0, 17.0)
-                        map.controller.setZoom(zoom)
-                        // A little south of the middle, so the route sits above the bottom sheet.
-                        map.controller.setCenter(GeoPoint(midLat - span * 0.25, (east + west) / 2))
-                    }
-                    map.invalidate()
-                    return@AndroidView
-                }
-                zoomedTrip[0] = null
-                val mine = me?.let { GeoPoint(it.latitude, it.longitude) }
-                when {
-                    recenter != handledRecenter && mine != null -> {
-                        handledRecenter = recenter
-                        map.controller.animateTo(mine, 17.0, 600L); centered = true
-                    }
-                    focus?.lastFix != null -> focus.lastFix!!.let {
-                        if (map.zoomLevelDouble < 12.0) map.controller.setZoom(15.0)
-                        map.controller.animateTo(GeoPoint(it.lat, it.lon))
-                    }
-                    !centered && mine != null -> {
-                        map.controller.setZoom(16.0); map.controller.setCenter(mine); centered = true
-                        io { app.client.prefetchTiles(mine.latitude, mine.longitude, 16u) } // instant zoom-out
-                    }
-                    !centered -> circle?.members?.firstOrNull { it.id == myId }?.lastFix?.let {
-                        map.controller.setZoom(16.0); map.controller.setCenter(GeoPoint(it.lat, it.lon))
-                    }
-                }
-                map.invalidate()
-            },
-        )
+        val myName = remember { getSharedPreferences("orbit", MODE_PRIVATE).getString("display_name", null) ?: "You" }
+        val startAt = remember { ownLastPoint(this) }
+        OrbitMapView(circle, focus, trip, me, recenter, myId, myName, topPx, bottomPx, startAt, onMemberTap)
     }
 
     /** Your own most recent position: Orbit's history first, then the OS's last known fix. */
-    private fun ownLastPoint(ctx: android.content.Context): GeoPoint? {
+    private fun ownLastPoint(ctx: android.content.Context): Pair<Double, Double>? {
         runCatching {
             app.client.myHistory((System.currentTimeMillis() - 7 * 86_400_000L).toULong(), 0.0).lastOrNull()
-        }.getOrNull()?.let { return GeoPoint(it.lat, it.lon) }
+        }.getOrNull()?.let { return it.lat to it.lon }
         val lm = ctx.getSystemService(android.location.LocationManager::class.java) ?: return null
         return runCatching {
             lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
-        }.getOrNull()?.let { GeoPoint(it.latitude, it.longitude) }
+        }.getOrNull()?.let { it.latitude to it.longitude }
     }
 
     // ---------------------------------------------------------------- sheets
