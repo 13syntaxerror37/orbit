@@ -791,9 +791,9 @@ class MainActivity : ComponentActivity() {
     /** Spec sheet: 24 dp top corners, grabber, screen background. */
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun OrbitSheet(close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    private fun OrbitSheet(close: () -> Unit, full: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
         ModalBottomSheet(
-            onDismissRequest = close, shape = SheetShape, containerColor = Orbit.c.screen, contentColor = Orbit.c.ink,
+            onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = full), shape = SheetShape, containerColor = Orbit.c.screen, contentColor = Orbit.c.ink,
             tonalElevation = 0.dp, dragHandle = { Grabber(Modifier.padding(top = 10.dp)) }, content = content,
         )
     }
@@ -843,7 +843,8 @@ class MainActivity : ComponentActivity() {
         }
         val me = m.id == app.client.myId()
         val color = OrbitColors.forId(m.id)
-        OrbitSheet(close) {
+        // Opens fully: the summary tiles would otherwise push the list off screen.
+        OrbitSheet(close, full = true) {
             Column(Modifier.padding(horizontal = 23.dp).padding(bottom = 27.dp)) {
                 Text(if (me) "Your trips" else "${m.displayName}'s trips", style = OrbitType.screenTitle, color = Orbit.c.ink)
                 Spacer(Modifier.height(6.dp))

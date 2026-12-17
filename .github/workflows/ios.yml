@@ -37,8 +37,11 @@ jobs:
         run: |
           xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -n 80
-          test "${PIPESTATUS[0]}" -eq 0
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 && STATUS=0 || STATUS=$?
+          tail -n 80 build.log
+          # Compiler errors scroll out of the tail; print them on their own.
+          grep -E "error:" build.log | sort -u | head -40 || true
+          test "$STATUS" -eq 0
 
       - name: Build relay for the simulator test
         run: cargo build -p orbit-relay
@@ -146,7 +149,17 @@ jobs:
           print("iOS end-to-end checks passed")
           PY
 
-      # Only from main: work branches keep their screenshots in the run's artifact.
+      # Work branches: their own prerelease, so the shared one isn't touched.
+      - name: Publish branch screenshots
+        if: always() && github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="screens-$(echo "${{ github.ref_name }}" | tr '/' '-')"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --target "${{ github.sha }}" --title "Screenshots: ${{ github.ref_name }}" --notes "Test screenshots from a work branch."
+          for f in ios-*.png; do [ -f "$f" ] && gh release upload "$TAG" "$f" --clobber; done
+
+      # Only from main: work branches use the step above.
       - name: Publish screenshots
         if: always() && github.ref == 'refs/heads/main'
         env:

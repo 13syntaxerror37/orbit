@@ -1,14 +1,14 @@
 import SwiftUI
 import UIKit
 
-private extension UIColor {
-    convenience init(hex: UInt32, alpha: CGFloat = 1) {
+extension UIColor {
+    fileprivate convenience init(hex: UInt32, alpha: CGFloat = 1) {
         self.init(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
                   blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
     }
     /// Light/dark pair that follows the system appearance.
-    static func dyn(_ light: UIColor, _ dark: UIColor) -> UIColor {
-        UIColor { $0.userInterfaceStyle == .dark ? dark : light }
+    fileprivate static func dyn(_ light: UIColor, _ dark: UIColor) -> UIColor {
+        UIColor(dynamicProvider: { (t: UITraitCollection) -> UIColor in t.userInterfaceStyle == .dark ? dark : light })
     }
 }
 
@@ -29,10 +29,10 @@ enum OrbitStyle {
     static let accentSoft = Color(uiColor: .dyn(UIColor(hex: 0xD7F3EE), UIColor(hex: 0x3CC7B0, alpha: 0.14)))
     static let glass = Color(uiColor: .dyn(UIColor(white: 1, alpha: 0.66), UIColor(hex: 0x121519, alpha: 0.62)))
     static let mapLand = Color(uiColor: .dyn(UIColor(hex: 0xEEF1EC), UIColor(hex: 0x171B20)))
-    static let sos = Color(red: 0xE5 / 255, green: 0x48 / 255, blue: 0x4D / 255)
-    static let amber = Color(red: 0xF5 / 255, green: 0x9E / 255, blue: 0x0B / 255)
-    static let indigo = Color(red: 0x5B / 255, green: 0x6C / 255, blue: 1)
-    static let paused = Color(red: 0x8A / 255, green: 0x8F / 255, blue: 0x98 / 255)
+    static let sos = Color(uiColor: UIColor(hex: 0xE5484D))
+    static let amber = Color(uiColor: UIColor(hex: 0xF59E0B))
+    static let indigo = Color(uiColor: UIColor(hex: 0x5B6CFF))
+    static let paused = Color(uiColor: UIColor(hex: 0x8A8F98))
     /// Tiles and other filled shapes (kept for older call sites).
     static let card = screen2
 

@@ -20,9 +20,9 @@ struct TripsSheet: View {
                     Text("No trips in the past week.").font(.orbitBody).foregroundStyle(OrbitStyle.ink2).padding(.top, 16)
                 } else {
                     HStack(spacing: 8) {
-                        SummaryTile(value: Units.distance(trips.reduce(0) { $0 + $1.distanceM }), label: "past 7 days")
+                        SummaryTile(value: Units.distance(trips.reduce(0.0) { (sum: Double, t: Trip) in sum + t.distanceM }), label: "past 7 days")
                         SummaryTile(value: "\(trips.count)", label: trips.count == 1 ? "trip" : "trips")
-                        SummaryTile(value: Units.duration(trips.reduce(UInt64(0)) { $0 + ($1.endMs - $1.startMs) }), label: "moving")
+                        SummaryTile(value: Units.duration(trips.reduce(UInt64(0)) { (sum: UInt64, t: Trip) in sum + (t.endMs - t.startMs) }), label: "moving")
                     }
                     .padding(.top, 16).padding(.bottom, 10)
                     ScrollView {
@@ -30,19 +30,8 @@ struct TripsSheet: View {
                             ForEach(trips.indices, id: \.self) { i in
                                 let t = trips[i]
                                 Hairline()
-                                Button { onPick(t) } label: {
-                                    HStack(spacing: 13) {
-                                        RouteThumb(points: t.path.map { ($0.lat, $0.lon) }, color: Color(uiColor: OrbitStyle.uiColor(for: member.id)))
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(Units.when(t.startMs, t.endMs, ongoing: t.ongoing)).font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink).lineLimit(1)
-                                            Text("\(Units.distance(t.distanceM)) · \(Units.duration(t.endMs - t.startMs)) · top \(Units.speed(t.topSpeedMps))")
-                                                .font(.orbitCaption).foregroundStyle(OrbitStyle.ink3).lineLimit(1)
-                                        }
-                                        Spacer(minLength: 0)
-                                    }
-                                    .padding(.vertical, 9.5).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
+                                Button { onPick(t) } label: { TripRow(trip: t, color: Color(uiColor: OrbitStyle.uiColor(for: member.id))) }
+                                    .buttonStyle(.plain)
                             }
                         }
                     }
@@ -58,6 +47,25 @@ struct TripsSheet: View {
             let t = await Task.detached { (try? c.trips(circleId: cid, memberId: mid, nowMs: AppModel.nowMs())) ?? [] }.value
             trips = t
         }
+    }
+}
+
+/// One trip: route thumbnail, when, and distance · duration · top speed.
+struct TripRow: View {
+    let trip: Trip
+    let color: Color
+    var body: some View {
+        let t = trip
+        HStack(spacing: 13) {
+            RouteThumb(points: t.path.map { p -> (Double, Double) in (p.lat, p.lon) }, color: color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Units.when(t.startMs, t.endMs, ongoing: t.ongoing)).font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink).lineLimit(1)
+                Text("\(Units.distance(t.distanceM)) · \(Units.duration(t.endMs - t.startMs)) · top \(Units.speed(t.topSpeedMps))")
+                    .font(.orbitCaption).foregroundStyle(OrbitStyle.ink3).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 9.5).contentShape(Rectangle())
     }
 }
 
@@ -82,26 +90,42 @@ struct RouteThumb: View {
     let color: Color
     var body: some View {
         Canvas { ctx, size in
-            guard points.count >= 2 else { return }
-            let lats = points.map { $0.0 }, lons = points.map { $0.1 }
-            let minLat = lats.min()!, maxLat = lats.max()!, minLon = lons.min()!, maxLon = lons.max()!
-            let pad = 8.0, w = size.width - 2 * pad, h = size.height - 2 * pad
-            // One scale for both axes (longitude shrunk by latitude) keeps the route's shape.
-            let k = cos((minLat + maxLat) / 2 * .pi / 180)
-            let spanX = max((maxLon - minLon) * k, 1e-9), spanY = max(maxLat - minLat, 1e-9)
-            let scale = min(w / spanX, h / spanY)
-            let ox = pad + (w - spanX * scale) / 2, oy = pad + (h - spanY * scale) / 2
-            let step = max(points.count / 60, 1)
-            var path = Path()
-            for (i, p) in points.enumerated() where i % step == 0 || i == points.count - 1 {
-                let pt = CGPoint(x: ox + (p.1 - minLon) * k * scale, y: oy + (maxLat - p.0) * scale)
-                if path.isEmpty { path.move(to: pt) } else { path.addLine(to: pt) }
+            if let path = RouteThumb.path(points, in: size) {
+                ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
             }
-            ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
         }
         .frame(width: 65, height: 44)
         .background(RoundedRectangle(cornerRadius: 12).fill(OrbitStyle.mapLand))
         .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// The route scaled into the thumbnail, keeping its shape (longitude shrunk by latitude).
+    static func path(_ points: [(Double, Double)], in size: CGSize) -> Path? {
+        guard points.count >= 2 else { return nil }
+        var minLat = Double.greatestFiniteMagnitude, maxLat = -Double.greatestFiniteMagnitude
+        var minLon = Double.greatestFiniteMagnitude, maxLon = -Double.greatestFiniteMagnitude
+        for p in points {
+            minLat = min(minLat, p.0); maxLat = max(maxLat, p.0)
+            minLon = min(minLon, p.1); maxLon = max(maxLon, p.1)
+        }
+        let pad: Double = 8
+        let w: Double = Double(size.width) - 2 * pad
+        let h: Double = Double(size.height) - 2 * pad
+        let k: Double = cos((minLat + maxLat) / 2 * Double.pi / 180)
+        let spanX: Double = max((maxLon - minLon) * k, 1e-9)
+        let spanY: Double = max(maxLat - minLat, 1e-9)
+        let scale: Double = min(w / spanX, h / spanY)
+        let ox: Double = pad + (w - spanX * scale) / 2
+        let oy: Double = pad + (h - spanY * scale) / 2
+        let step = max(points.count / 60, 1)
+        var path = Path()
+        for i in 0..<points.count where i % step == 0 || i == points.count - 1 {
+            let x: Double = ox + (points[i].1 - minLon) * k * scale
+            let y: Double = oy + (maxLat - points[i].0) * scale
+            let pt = CGPoint(x: x, y: y)
+            if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+        }
+        return path
     }
 }
 

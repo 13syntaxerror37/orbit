@@ -144,7 +144,17 @@ jobs:
 
       # Screenshots also go to a "test-screenshots" release so they can be
       # checked without an Actions artifact download.
-      # Only from main: work branches keep their screenshots in the run's artifact.
+      # Work branches: their own prerelease, so the shared one isn't touched.
+      - name: Publish branch screenshots
+        if: always() && github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="screens-$(echo "${{ github.ref_name }}" | tr '/' '-')"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --target "${{ github.sha }}" --title "Screenshots: ${{ github.ref_name }}" --notes "Test screenshots from a work branch."
+          for f in smoke/*.png smoke/ui.xml; do [ -f "$f" ] && gh release upload "$TAG" "$f" --clobber; done
+
+      # Only from main: work branches use the step above.
       - name: Publish screenshots
         if: always() && github.ref == 'refs/heads/main'
         env:
