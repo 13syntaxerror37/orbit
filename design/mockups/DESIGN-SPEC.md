@@ -5,9 +5,17 @@ target look for the Android (Compose) and iOS (SwiftUI) apps. Values come from t
 `styles.css` and `screens.jsx`, scaled to a 390 pt wide phone (iPhone 15 logical size).
 On Android, read pt as dp.
 
-- `light/` and `dark/`: one PNG per screen, 1170 × 2532 px (390 × 844 pt at 3x).
-- `overview-light.png`, `overview-dark.png`: all eight screens side by side.
+- `ios/light/`, `ios/dark/`: one PNG per screen, 1170 × 2532 px (390 × 844 pt at 3x).
+- `android/light/`, `android/dark/`: the same screens at 1080 × 2400 px (411 × 914 dp at 2.625x),
+  with the Android status bar, punch-hole camera and gesture handle.
+- `overview-{ios,android}-{light,dark}.png`: all 22 screens side by side.
 - `tools/render.mjs`: the script that drew them (Satori + resvg), for re-exporting after changes.
+  `tools/overview.py` builds the overview sheets.
+
+Screens 01 to 08 are the ones shown on the website. Screens 09 to 22 cover the rest of what the app does
+today (taken from `MainActivity.kt`, `CrashUi.kt`, `UpdateUi.kt` and the iOS views), plus the light/dark
+setting. They use the same tokens and measurements, so the website images and the app should look like
+one product.
 
 | File | Screen |
 |---|---|
@@ -19,9 +27,25 @@ On Android, read pt as dp.
 | 06-live-mode | Red "Live" pill, dashed route, sheet with activity bars |
 | 07-pause | Paused state with duration picker and auto-resume |
 | 08-invite | QR invite card with share button and expiry |
+| 09-welcome | First run: name field, relay set from the setup link (Change), Continue |
+| 10-home | Main screen: circle switcher, settings button, sharing pill, recenter button; sheet with quick actions (Check in, Places, Invite, hold-for-SOS) and members with battery and Trips / Live / Ring buttons |
+| 11-circles | Circle list with the current one ticked, create or join field, members with Remove, Leave circle |
+| 12-add-place | Geofence preview on the map, name field, radius slider (50 m to 1 km), Add place |
+| 13-sos-active | SOS running: STOP (hold to cancel), elapsed time, circles that can see you live |
+| 14-friend-crash-alert | A friend not responding after a possible crash: time unresponsive, Call/Text them, Call/Text 911 |
+| 15-emergency-help | "Calling 911 for Sam" dialog with the address and GPS to read to the dispatcher |
+| 16-crash-circle-asked | Your own phone after no response: circle was asked to help, Call 911, I'm OK now |
+| 17-settings | Settings: Appearance (System / Light / Dark), Safety (crash detection, phone number, test alert), Sharing |
+| 18-privacy-data | History retention (1 / 7 / 30 days), Delete my history, relay server, share setup link, app version and update check |
+| 19-update | Update available card over the map with download progress, Later / Update |
+| 20-notices | Location problem banner ("Fix in Settings") and the check-in confirmation over the map |
+| 21-empty-state | No circle yet: actions that need a circle are greyed out, "Start your first circle" |
+| 22-trip-on-map | A trip drawn on the map with the close chip, and distance / moving time / top speed tiles |
 
-The mockups are drawn with Inter. The website itself uses the system font, so on iOS use the system
-font (SF Pro) and on Android either the default font or a bundled Inter for the closest match.
+The mockups are drawn with Inter. On iOS use the system font (SF Pro), which is what the website
+shows on an iPhone. On Android, bundle Inter (regular, medium, semibold, bold, extra bold) and use it
+everywhere: Roboto is wider and rounder and is the main reason an Android build looks less polished
+than these images.
 
 ## Colours
 
@@ -113,3 +137,52 @@ behind the button.
 Keep the app's wording where it exists. The mockups use the website's copy, for example
 "4 sharing", "Alerts on", "will be alerted", "Works even when sharing is paused",
 "Resumes automatically", "Expires in 23 h 59 m".
+
+## Light and dark setting (17-settings)
+
+Settings opens with an **Appearance** section: three tiles side by side, **System**, **Light** and
+**Dark**, each a small preview of the home screen in that theme (System shows half light, half dark).
+The chosen tile has a 2 pt accent border and a filled accent radio with a white tick under it; the
+others have a 1 pt line-2 border and an empty ink-3 radio. Tiles are equal width with 10 pt gaps, the
+preview is 1.25 times as tall as it is wide, radius 15.
+
+- Default is System, which follows the phone's setting.
+- The choice is stored on the phone and applied at once, with no restart, to every screen, sheet and
+  dialog. The map style follows it too.
+- The light and dark colours are exactly the tables above. The SOS, SOS-active and crash-help screens
+  stay dark red in both themes, as on the website.
+
+## More components (screens 09 to 22)
+
+- **Top bar over the map:** circle capsule (glass, users icon, name, chevron) on the left; 40 pt round
+  glass settings button; accent capsule "Sharing · Pause" with a white dot (grey `#8A8F98` and
+  "Paused · Resume" when paused). 6 pt under the status bar, 4.5% side margins.
+- **Quick actions:** four columns. 53 pt round buttons on screen-2 with a 24 pt icon, label 12 semibold
+  ink-2 below. The SOS one uses the red radial disc and reads "SOS" with "Hold" under it; it reads
+  "STOP" on a near-black disc while SOS runs. Actions that need a circle are at 40% opacity when there
+  is none.
+- **Member row:** 34 pt avatar on the home sheet, name 17 bold with a small battery and % right after it,
+  status line 13.5 ink-3. Trailing round buttons 34 pt on screen-2, 7 apart: Trips (calendar), Live
+  (bolt), Ring (bell). Your own row shows only Trips.
+- **Recenter button:** 48 pt circle on screen background with the medium shadow, accent crosshair,
+  10 above the sheet on the right.
+- **Grouped list (Settings, Circles):** screen-2 container, radius 18, 15 side padding; rows at least
+  53 tall with a hairline between them; a 36 pt icon tile (radius 11, accent-soft, accent-ink icon)
+  leads each row; trailing chevron in ink-3, or an accent-ink text action ("Change", "Check").
+  Section headers: 12.5 semibold ink-3 capitals, 6% tracking, 20 above and 8 below.
+- **Toggle:** 51 × 31 track, accent when on, line-2 when off; 27 pt white knob with a soft shadow.
+- **Text field:** screen-2 fill, 1 pt line border, radius 17, small label (12 semibold ink-3) above the
+  value (17 regular).
+- **Slider:** 6 pt track on screen-2, accent fill up to a 26 pt white knob with a hairline border and
+  shadow; value shown at the right of the label row in bold.
+- **Banner over the map:** 90% width, radius 19, 13 × 15 padding. Problems on sos red, confirmations on
+  near-black at 92%; white title 14.5 semibold, white 85% subtitle, optional bold action on the right.
+- **Dialog and bottom card:** screen background, radius 25 (dialog) / 27 (update card), 21 padding,
+  over a black 35 to 45% dim. Buttons inside are 51 tall capsules: secondary on screen-2, primary on
+  accent, emergency on sos.
+- **Crash alert card (friend):** sos at 10% fill with a sos 25% border, radius 19; the time unresponsive
+  in 25 bold sos; Call/Text the person as outlined capsules, Call/Text 911 as filled sos capsules.
+- **Progress bar (update):** 6 pt, screen-2 track, accent fill, caption and % under it.
+- **Android chrome:** status bar 48 dp with the time at 15 medium on the left, a 24 dp camera hole in
+  the centre, wifi, signal and battery on the right; 108 × 4 gesture handle 9 dp from the bottom. Keep
+  every app measurement the same as iOS (pt = dp); only the system bars differ.
