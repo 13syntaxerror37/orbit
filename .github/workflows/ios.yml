@@ -156,14 +156,14 @@ jobs:
           BID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
           for p in settings privacy circles invite pause; do
             xcrun simctl terminate "$DEV" "$BID" || true
-            xcrun simctl launch "$DEV" "$BID" -ciPage "$p"
+            xcrun simctl launch "$DEV" "$BID" -displayName "iOS Tester" -relay "http://127.0.0.1:8081" -ciPage "$p"
             sleep 12
             xcrun simctl io "$DEV" screenshot "ios-5-$p.png"
             xcrun simctl spawn "$DEV" launchctl list | grep -i "$BID" || { echo "APP CRASHED ON $p"; exit 1; }
           done
           xcrun simctl ui "$DEV" appearance dark || true
           xcrun simctl terminate "$DEV" "$BID" || true
-          xcrun simctl launch "$DEV" "$BID" -ciPage settings
+          xcrun simctl launch "$DEV" "$BID" -displayName "iOS Tester" -relay "http://127.0.0.1:8081" -ciPage settings
           sleep 12
           xcrun simctl io "$DEV" screenshot ios-6-settings-dark.png
           xcrun simctl ui "$DEV" appearance light || true

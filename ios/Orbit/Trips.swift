@@ -20,7 +20,7 @@ struct TripsSheet: View {
                     Text("No trips in the past week.").font(.orbitBody).foregroundStyle(OrbitStyle.ink2).padding(.top, 16)
                 } else {
                     HStack(spacing: 8) {
-                        SummaryTile(value: Units.distance(trips.reduce(0.0) { (sum: Double, t: Trip) in sum + t.distanceM }), label: "past 7 days")
+                        SummaryTile(value: Units.distance(trips.reduce(0.0) { (sum: Double, t: Trip) in sum + t.distanceM }), label: "7 days")
                         SummaryTile(value: "\(trips.count)", label: trips.count == 1 ? "trip" : "trips")
                         SummaryTile(value: Units.duration(trips.reduce(UInt64(0)) { (sum: UInt64, t: Trip) in sum + (t.endMs - t.startMs) }), label: "moving")
                     }
