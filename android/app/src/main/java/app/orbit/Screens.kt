@@ -490,7 +490,16 @@ fun SosActiveScreen(circles: List<CircleSummary>, startedMs: Long?, onStop: () -
                         awaitEachGesture {
                             awaitFirstDown()
                             val fill = holdScope.launch {
-                                hold.animateTo(1f, androidx.compose.animation.core.tween(HOLD_MS, easing = androidx.compose.animation.core.LinearEasing))
+                                // Timed by the clock, not the animation system: with
+                                // animations turned off (an accessibility setting) an
+                                // animation would finish at once and cancel on a tap.
+                                val start = System.nanoTime()
+                                while (true) {
+                                    val p = ((System.nanoTime() - start) / 1e6f / HOLD_MS).coerceAtMost(1f)
+                                    hold.snapTo(p)
+                                    if (p >= 1f) break
+                                    kotlinx.coroutines.delay(16)
+                                }
                                 haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                                 onStop()
                             }
