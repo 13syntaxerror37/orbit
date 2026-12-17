@@ -159,8 +159,25 @@ jobs:
             xcrun simctl launch "$DEV" "$BID" -displayName "iOS Tester" -relay "http://127.0.0.1:8081" -ciPage "$p"
             sleep 12
             xcrun simctl io "$DEV" screenshot "ios-5-$p.png"
-            xcrun simctl spawn "$DEV" launchctl list | grep -i "$BID" || { echo "APP CRASHED ON $p"; exit 1; }
+            xcrun simctl spawn "$DEV" launchctl list | grep -i "$BID" || { echo "APP CRASHED ON $p"; BAD="$BAD $p"; }
           done
+          if [ -n "$BAD" ]; then
+            # Show where it crashed: the newest crash report's exception and crashed thread.
+            R=$(ls -t ~/Library/Logs/DiagnosticReports/Orbit* 2>/dev/null | head -1)
+            [ -n "$R" ] && python3 - "$R" <<'PY'
+          import json, sys
+          t = open(sys.argv[1]).read()
+          body = json.loads(t[t.index("\n") + 1:])
+          print("exception:", body.get("exception"), body.get("termination", {}).get("indicator"))
+          th = body["threads"][body.get("faultingThread", 0)]
+          imgs = body.get("usedImages", [])
+          for f in th["frames"][:25]:
+              img = imgs[f["imageIndex"]]["name"] if f.get("imageIndex", -1) < len(imgs) else "?"
+              print(img, f.get("symbol", "?"), f.get("sourceFile", ""), f.get("sourceLine", ""))
+          PY
+            xcrun simctl spawn "$DEV" log show --last 2m --style compact --predicate 'process == "Orbit"' | grep -iE "fatal|error|crash" | tail -20 || true
+            exit 1
+          fi
           xcrun simctl ui "$DEV" appearance dark || true
           xcrun simctl terminate "$DEV" "$BID" || true
           xcrun simctl launch "$DEV" "$BID" -displayName "iOS Tester" -relay "http://127.0.0.1:8081" -ciPage settings
