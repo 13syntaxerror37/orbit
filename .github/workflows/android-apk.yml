@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Publish the APK as the test build if every test passes"
+        description: "Offer the APK for signing (scripts/sign-release.ps1) if every test passes"
         type: boolean
         default: false
 
@@ -53,25 +53,17 @@ jobs:
       - name: Build debug APK
         working-directory: android
         env:
-          ORBIT_UPDATES: ${{ secrets.ORBIT_SIGNING_PASSWORD != '' && '1' || '0' }}
+          ORBIT_UPDATES: "1"
         run: |
           out=app/build/outputs/apk/debug/app-debug.apk
           ORBIT_VERSION_CODE=$((GITHUB_RUN_NUMBER + 1)) gradle assembleDebug --stacktrace && cp $out ../orbit-next.apk
           ORBIT_VERSION_CODE=$GITHUB_RUN_NUMBER gradle assembleDebug --stacktrace && cp $out ../orbit-test.apk
 
-      # Without the secret the APK keeps this runner's throwaway debug key and
-      # doesn't offer updates.
-      - name: Sign with Orbit's permanent key
-        env:
-          ORBIT_SIGNING_PASSWORD: ${{ secrets.ORBIT_SIGNING_PASSWORD }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ -n "$ORBIT_SIGNING_PASSWORD" ]; then
-            scripts/sign-apk.sh orbit-test.apk orbit-next.apk
-            scripts/version-json.sh orbit-test.apk "$GITHUB_RUN_NUMBER" > version.json
-          else
-            echo "::warning::ORBIT_SIGNING_PASSWORD is not set: this APK can't update an installed Orbit."
-          fi
+      # Signed with this runner's throwaway debug key only. The real signing key
+      # is kept off GitHub: scripts/sign-release.ps1 signs the tested APK on
+      # the owner's PC, so a stolen GitHub account can't ship an update.
+      - name: Describe the build
+        run: scripts/version-json.sh orbit-test.apk "$GITHUB_RUN_NUMBER" > version.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -175,26 +167,25 @@ jobs:
         with:
           name: orbit-test-apk
 
-      # Replace the previous test build (pushing a tag with git is refused for
+      # Replace the previous candidate (pushing a tag with git is refused for
       # workflow files, so let the releases API recreate it at this commit).
-      - name: Remove previous test-build release
+      - name: Remove previous candidate
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release delete test-build --cleanup-tag --yes || true
+        run: gh release delete test-build-candidate --cleanup-tag --yes || true
 
-      - name: Publish as "test-build" release
+      # Never to "test-build": phones read that one, and only
+      # scripts/sign-release.ps1 publishes there.
+      - name: Publish as "test-build-candidate" release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test-build
+          tag_name: test-build-candidate
           target_commitish: ${{ github.sha }}
-          name: Orbit test build
+          name: Not for phones - build ${{ github.run_number }} waiting to be signed
           prerelease: true
           body: |
-            Debug-signed test APK built from ${{ github.sha }}, which passed the emulator smoke test.
-            Already have Orbit? Open it and tap Update.
-            Install on Android 8+ (allow "Install unknown apps"). On first launch enter your name
-            and your relay's onion address; see scripts/run-relay-onion.md.
-          # version.json is what the app's own update check reads.
+            Built from ${{ github.sha }}, which passed the emulator smoke test. Not signed yet: don't install it.
+            The owner signs and publishes it with `scripts/sign-release.ps1`. The app itself is on the **test-build** release.
           files: |
             orbit-test.apk
             version.json

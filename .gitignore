@@ -12,3 +12,6 @@ smoke-run.log
 /orbit-test.apk
 /orbit-next.apk
 /version.json
+*.p12
+*.jks
+*.keystore

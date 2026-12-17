@@ -482,16 +482,18 @@ if [ -n "$NEXT" ]; then
   OLD=$(vcode)
   rm -rf smoke/updates && mkdir -p smoke/updates && cp "$NEXT" smoke/updates/orbit-next.apk
   bash "$(dirname "$0")/version-json.sh" smoke/updates/orbit-next.apk $((OLD + 1)) > smoke/updates/version.json
-  python3 -m http.server 8099 --bind 0.0.0.0 --directory smoke/updates > smoke/updates.log 2>&1 &
+  python3 "$(dirname "$0")/update-server.py" 8099 smoke/updates > smoke/updates.log 2>&1 &
   UPDATES=$!
   adb shell appops set app.orbit REQUEST_INSTALL_PACKAGES allow
   open_privacy
   for _ in 1 2 3 4 5 6; do
-    seen "Check for updates" && break
+    seen "Check for updates\|Update now" && break
     adb shell input swipe $((W / 2)) $((H * 80 / 100)) $((W / 2)) $((H * 50 / 100)) 400; sleep 1
   done
   seen "App version 0.1.$OLD" || fail "app version not shown"
-  tap "Check for updates"
+  # CI builds look for an update by themselves when Orbit opens, so it may
+  # already be on offer here.
+  seen "Update now" || tap "Check for updates"
   wait_for 30 seen "Update now" || { cat smoke/updates.log; adb exec-out screencap -p > smoke/11-no-update.png; fail "newer build not offered"; }
   adb exec-out screencap -p > smoke/11-update-offered.png
   tap "Update now"

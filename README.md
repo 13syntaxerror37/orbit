@@ -74,15 +74,23 @@ cargo build -p orbit-core                       # with Tor + UniFFI
 Relay: on any Debian/Ubuntu/Raspberry Pi machine (or an Oracle Cloud Always Free VM) run `sudo scripts/setup-relay.sh`. See [scripts/run-relay-onion.md](scripts/run-relay-onion.md). Then put your `http://xxxx.onion` address in
 `android/app/build.gradle.kts` (`RELAY`) and `ios/project.yml` (`OrbitRelay`).
 
-Android (needs the NDK and `cargo install cargo-ndk`). Every push to `main` also builds a debug APK in GitHub Actions and publishes it on the **test-build** release:
+Android (needs the NDK and `cargo install cargo-ndk`). Every push to `main` is also built and tested in GitHub Actions; for releases see *Android updates* below:
 ```sh
 scripts/build-android.sh && cd android && ./gradlew assembleDebug
 ```
 
 Android updates: Orbit looks for a newer **test-build** release over Tor when you open it and installs it
-when you tap Update (also under Safety → App version). This needs one permanent signing key, set up once:
-add a repository secret `ORBIT_SIGNING_PASSWORD` (24+ random characters, and keep a copy), then run the
-**Create signing key** workflow. Builds made before that have to be uninstalled once.
+when you tap Update (also under Safety → App version). Android only accepts an update signed with the same key as
+the installed app, and that key is **not on GitHub**, so a stolen GitHub account can't sign an update:
+
+1. Once, on your own PC: `scripts/new-signing-key.ps1` makes the key. Back up the key file and its password offline;
+   without both, everyone has to uninstall and reinstall Orbit.
+2. For each release: run the **Android test APK** workflow with "publish" ticked. It builds and tests the app and leaves
+   it, unsigned, on the **test-build-candidate** release.
+3. On your PC: `scripts/sign-release.ps1` shows what changed, signs that build and puts it on **test-build**.
+
+Only sign a build you asked for: the signature vouches for whatever GitHub built. Copies installed before this key
+existed have to be uninstalled once.
 
 iOS (macOS with Xcode, `brew install xcodegen`):
 ```sh
