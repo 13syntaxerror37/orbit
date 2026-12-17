@@ -19,11 +19,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The offline map engine (CoMaps) takes hours to compile, so it's built
+  # once per version and kept on the "comaps-sdk" release.
+  sdk-check:
+    runs-on: ubuntu-latest
+    outputs:
+      have: ${{ steps.look.outputs.have }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          KEY=$(comaps/sdk-key.sh)
+          if gh release view comaps-sdk --json assets -q '.assets[].name' 2>/dev/null | grep -qx "comaps-sdk-$KEY.aar"; then
+            echo "have=yes" >> "$GITHUB_OUTPUT"; else echo "have=no" >> "$GITHUB_OUTPUT"; fi
+
+  sdk-build:
+    needs: sdk-check
+    if: needs.sdk-check.outputs.have != 'yes'
+    uses: ./.github/workflows/comaps-sdk.yml
+
   build:
+    needs: [sdk-check, sdk-build]
+    if: always() && needs.sdk-check.result == 'success' && needs.sdk-build.result != 'failure' && needs.sdk-build.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
+      - name: Fetch the CoMaps SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          KEY=$(comaps/sdk-key.sh)
+          mkdir -p android/app/libs
+          gh release download comaps-sdk -p "comaps-sdk-$KEY.aar" -O android/app/libs/comaps-sdk.aar --clobber
+          ls -l android/app/libs
 
       - uses: actions/setup-java@v4
         with:
