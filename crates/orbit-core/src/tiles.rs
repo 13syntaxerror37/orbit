@@ -26,10 +26,27 @@ pub(crate) struct TileBatcher {
     /// Waiting tiles, oldest first. The same tile asked twice waits once.
     pending: Mutex<Vec<(String, Vec<Reply>)>>,
     running: AtomicUsize,
+    /// When the map last asked for a tile that wasn't on the phone.
+    last_ask: Mutex<Option<std::time::Instant>>,
 }
 
 impl TileBatcher {
+    /// Look-ahead loading waits for this: tiles on screen go first, and they
+    /// get the whole connection instead of sharing it.
+    pub(crate) fn wait_until_idle(&self, max: Duration) {
+        let start = std::time::Instant::now();
+        while start.elapsed() < max {
+            let busy = self.running.load(Ordering::SeqCst) > 0
+                || self.last_ask.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(700));
+            if !busy {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     pub(crate) fn fetch(&self, transport: &dyn Transport, path: String) -> Result<Vec<u8>, OrbitError> {
+        *self.last_ask.lock().unwrap() = Some(std::time::Instant::now());
         let (tx, rx) = mpsc::channel();
         {
             let mut p = self.pending.lock().unwrap();
