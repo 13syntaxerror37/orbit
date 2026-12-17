@@ -514,15 +514,14 @@ class MainActivity : ComponentActivity() {
                 Avatar(m, paused)
                 Spacer(Modifier.width(13.dp))
                 Column(Modifier.weight(1f)) {
-                    // Name and battery on one line, so a narrow phone doesn't
-                    // squeeze the name to one letter.
+                    Text(if (me) "${m.displayName} (you)" else m.displayName,
+                        style = OrbitType.rowTitle, color = Orbit.c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // Status and battery on the second line, so the name gets the whole width.
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (me) "${m.displayName} (you)" else m.displayName, Modifier.weight(1f),
-                            style = OrbitType.rowTitle, color = Orbit.c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(status, Modifier.weight(1f), style = OrbitType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = if (m.sosActive) OrbitColors.Sos else Orbit.c.ink3)
                         m.batteryPct?.let { Spacer(Modifier.width(6.dp)); Battery(it.toInt()) }
                     }
-                    Text(status, style = OrbitType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = if (m.sosActive) OrbitColors.Sos else Orbit.c.ink3)
                 }
                 Spacer(Modifier.width(8.dp))
                 SmallRound(Icons.Filled.DateRange, "Trips", onClick = onTrips)
@@ -844,8 +843,11 @@ class MainActivity : ComponentActivity() {
         val me = m.id == app.client.myId()
         val color = OrbitColors.forId(m.id)
         // Opens fully: the summary tiles would otherwise push the list off screen.
+        // A fixed height from the start: the list loads after the sheet opens,
+        // and a sheet sized to "Loading…" would cut the trips off.
+        val sheetH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * 0.8f
         OrbitSheet(close, full = true) {
-            Column(Modifier.padding(horizontal = 23.dp).padding(bottom = 27.dp)) {
+            Column(Modifier.height(sheetH).padding(horizontal = 23.dp).padding(bottom = 27.dp)) {
                 Text(if (me) "Your trips" else "${m.displayName}'s trips", style = OrbitType.screenTitle, color = Orbit.c.ink)
                 Spacer(Modifier.height(6.dp))
                 Text("Past 7 days. Worked out on this phone; nothing extra is stored on the relay.",
@@ -862,7 +864,7 @@ class MainActivity : ComponentActivity() {
                             SummaryTile(Units.duration(all.sumOf { it.endMs.toLong() - it.startMs.toLong() }), "moving", Modifier.weight(1f))
                         }
                         Spacer(Modifier.height(10.dp))
-                        LazyColumn(modifier = Modifier.heightIn(max = 480.dp)) {
+                        LazyColumn(modifier = Modifier.weight(1f)) {
                             items(all.size) { i ->
                                 val t = all[i]
                                 Hairline()
