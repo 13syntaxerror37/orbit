@@ -387,11 +387,15 @@ struct SafetySheet: View {
     @State private var error: String?
     @State private var relay = AppModel.relay
     @State private var relaySaved = false
+    @AppStorage("appearance") private var appearance = "system"
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 SheetTitle(title: "Safety")
+                Text("Appearance").font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink)
+                Segmented(options: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selection: $appearance)
+                Hairline()
                 Toggle(isOn: Binding(get: { enabled }, set: { v in enabled = v; let c = model.client; Task.detached { try? c.setCrashDetection(enabled: v) } })) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Crash detection").font(.orbitRowTitle).foregroundStyle(OrbitStyle.ink)

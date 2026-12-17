@@ -404,6 +404,15 @@ design_shots light
 adb shell cmd uimode night yes; sleep 5
 design_shots dark
 adb shell cmd uimode night no; sleep 5
+# The Appearance setting: Dark from the Safety sheet, then back to System.
+front; tapdesc "Safety"; sleep 2
+if softtap "Dark"; then
+  sleep 2; adb exec-out screencap -p > smoke/d-setting-dark.png
+  adb shell input keyevent KEYCODE_BACK; sleep 2
+  adb exec-out screencap -p > smoke/d-setting-dark-map.png
+  tapdesc "Safety"; sleep 2; softtap "System"
+fi
+adb shell input keyevent KEYCODE_BACK; sleep 2
 
 # 11. Update from inside the app: a newer build is found, downloaded and
 #     installed, and the circle is still there afterwards.

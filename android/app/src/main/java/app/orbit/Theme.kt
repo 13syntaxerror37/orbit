@@ -7,6 +7,8 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -113,9 +115,29 @@ private val OrbitShapes = Shapes(
 /** Sheets: 24 dp top corners (spec: bottom sheet). */
 val SheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
+/** Light, dark or follow the phone (Settings → Appearance). Saved in the "orbit" prefs. */
+object Appearance {
+    const val SYSTEM = "system"; const val LIGHT = "light"; const val DARK = "dark"
+    val mode = kotlinx.coroutines.flow.MutableStateFlow(SYSTEM)
+    fun load(ctx: android.content.Context) {
+        mode.value = ctx.getSharedPreferences("orbit", android.content.Context.MODE_PRIVATE).getString("appearance", SYSTEM) ?: SYSTEM
+    }
+    fun set(ctx: android.content.Context, m: String) {
+        ctx.getSharedPreferences("orbit", android.content.Context.MODE_PRIVATE).edit().putString("appearance", m).apply()
+        mode.value = m
+    }
+}
+
+/** Whether Orbit is drawn dark right now (the Appearance choice, or the phone's setting). */
+@Composable
+fun orbitIsDark(): Boolean {
+    val m by Appearance.mode.collectAsState()
+    return when (m) { Appearance.LIGHT -> false; Appearance.DARK -> true; else -> isSystemInDarkTheme() }
+}
+
 @Composable
 fun OrbitTheme(content: @Composable () -> Unit) {
-    val p = if (isSystemInDarkTheme()) DarkPalette else LightPalette
+    val p = if (orbitIsDark()) DarkPalette else LightPalette
     CompositionLocalProvider(LocalOrbitPalette provides p) {
         MaterialTheme(colorScheme = scheme(p), shapes = OrbitShapes, content = content)
     }

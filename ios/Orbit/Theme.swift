@@ -228,3 +228,33 @@ struct GlassCapsule: ViewModifier {
 extension View {
     func glassCapsule() -> some View { modifier(GlassCapsule()) }
 }
+
+/// Light, dark or follow the phone (Settings → Appearance), stored as "appearance".
+enum Appearance {
+    static func scheme(_ v: String) -> ColorScheme? { v == "light" ? .light : v == "dark" ? .dark : nil }
+}
+
+/// Segmented control (spec: Pause): capsule track on screen-2, selected segment on screen with a soft shadow.
+struct Segmented: View {
+    let options: [(String, String)]
+    @Binding var selection: String
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.0) { opt in
+                let on = opt.0 == selection
+                Button { selection = opt.0 } label: {
+                    Text(opt.1).font(.system(size: 14, weight: on ? .bold : .medium))
+                        .foregroundStyle(on ? OrbitStyle.ink : OrbitStyle.ink2)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(Capsule().fill(on ? OrbitStyle.screen : .clear)
+                            .shadow(color: .black.opacity(on ? 0.10 : 0), radius: 4, y: 2))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Capsule().fill(OrbitStyle.screen2))
+    }
+}

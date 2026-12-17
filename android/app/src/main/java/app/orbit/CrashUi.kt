@@ -251,6 +251,13 @@ fun SafetySheet(close: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             SheetTitle("Safety")
+            Text("Appearance", style = OrbitType.rowTitle, color = Orbit.c.ink)
+            val mode by Appearance.mode.collectAsState()
+            Segmented(
+                listOf(Appearance.SYSTEM to "System", Appearance.LIGHT to "Light", Appearance.DARK to "Dark"),
+                selected = mode, onSelect = { Appearance.set(ctx, it) },
+            )
+            Hairline()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Crash detection", style = OrbitType.rowTitle, color = Orbit.c.ink)

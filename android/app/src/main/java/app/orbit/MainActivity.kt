@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
         val created = System.nanoTime()
         super.onCreate(savedInstanceState)
         if (intent?.getBooleanExtra("orbit_map_bench", false) == true) lifecycleScope.launch { MapBench.run(coldStartNs = created) }
+        Appearance.load(this)
         enableEdgeToEdge()
         Configuration.getInstance().userAgentValue = "orbit" // osmdroid never fetches by itself here
         val invite = intent?.data?.toString()?.takeIf { it.startsWith("orbit1:") }
@@ -98,6 +99,13 @@ class MainActivity : ComponentActivity() {
         val linkedRelay = intent?.data?.toString()?.let { relayFromLink(it) }
         setContent {
             OrbitTheme {
+                // Status bar icons follow Orbit's own light/dark choice.
+                val dark = orbitIsDark()
+                LaunchedEffect(dark) {
+                    val style = if (dark) androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                        else androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                }
                 var configured by remember { mutableStateOf(OrbitApp.isConfigured(this)) }
                 if (configured) {
                     LaunchedEffect(Unit) { invite?.let { io { app.client.joinCircle(it, now()) } } }

@@ -3,6 +3,7 @@ package app.orbit
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +24,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -201,5 +205,26 @@ fun RouteThumb(points: List<Pair<Double, Double>>, color: Color) {
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         drawPath(path, color, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+/** Segmented control (spec: Pause): capsule track on screen-2, selected segment on screen with a soft shadow. */
+@Composable
+fun Segmented(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().clip(CircleShape).background(Orbit.c.screen2).padding(4.dp)) {
+        options.forEach { (key, label) ->
+            val on = key == selected
+            Box(
+                Modifier.weight(1f).height(36.dp)
+                    .then(if (on) Modifier.shadow(3.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f))
+                        .clip(CircleShape).background(Orbit.c.screen) else Modifier.clip(CircleShape))
+                    .clickable { onSelect(key) }
+                    .semantics { this.selected = on; role = androidx.compose.ui.semantics.Role.Tab },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                    color = if (on) Orbit.c.ink else Orbit.c.ink2, maxLines = 1)
+            }
+        }
     }
 }

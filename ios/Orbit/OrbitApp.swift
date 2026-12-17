@@ -20,14 +20,20 @@ struct OrbitApp: App {
         }
     }
 
+    /// Settings → Appearance: "system", "light" or "dark".
+    @AppStorage("appearance") private var appearance = "system"
+
     var body: some Scene {
         WindowGroup {
-            if configured {
-                RootView()
-            } else {
-                SetupView(linkedRelay: $linkedRelay) { configured = true }
-                    .onOpenURL { url in linkedRelay = relayFromLink(link: url.absoluteString) ?? linkedRelay }
+            Group {
+                if configured {
+                    RootView()
+                } else {
+                    SetupView(linkedRelay: $linkedRelay) { configured = true }
+                        .onOpenURL { url in linkedRelay = relayFromLink(link: url.absoluteString) ?? linkedRelay }
+                }
             }
+            .preferredColorScheme(Appearance.scheme(appearance))
         }
     }
 }
