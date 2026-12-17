@@ -105,6 +105,17 @@ final class AppModel: ObservableObject {
 
     /// The current button confirmation shown at the top of the map.
     @Published var notice: String?
+    /// Who is ringing this phone right now (shown with a Dismiss button), or nil.
+    @Published var ringingFrom: String?
+
+    /// Dismiss: stop the ring sound and remove its notifications.
+    func dismissRing() {
+        ringingFrom = nil
+        let c = UNUserNotificationCenter.current()
+        c.getDeliveredNotifications { list in
+            c.removeDeliveredNotifications(withIdentifiers: list.map(\.request.identifier).filter { $0.hasPrefix("ring/") })
+        }
+    }
 
     func showNotice(_ text: String) {
         withAnimation { notice = text }
@@ -199,12 +210,19 @@ final class AppModel: ObservableObject {
         case let .crashOkay(c, m, test):
             title = "\(name(c, m)) says they're OK"; body = test ? "That was a test crash alert" : "After the crash alert"
         case let .ringRequested(c, m):
-            title = "\(name(c, m)) is looking for this phone"; critical = true
+            title = "\(name(c, m)) is looking for this phone"; body = "Open Orbit to dismiss"; critical = true
+            ringingFrom = name(c, m)
             // One sound at a time, however many rings arrive (the core lets
             // at most one through every 10 s anyway).
             if Date().timeIntervalSince(AppModel.lastRing) > 10 {
                 AppModel.lastRing = Date()
-                for i in 0..<5 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 1.5) { AudioServicesPlayAlertSound(SystemSoundID(1005)) } }
+                for i in 0..<5 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 1.5) { [weak self] in
+                        guard self?.ringingFrom != nil else { return } // dismissed
+                        AudioServicesPlayAlertSound(SystemSoundID(1005))
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.ringingFrom = nil }
             }
         default: return
         }

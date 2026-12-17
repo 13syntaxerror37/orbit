@@ -369,6 +369,16 @@ RINGS=$($FRIEND rings) || fail "friend rings"
 TAPNEAR_SLEEP=0 tapnear "Live" "Sam Friend"
 soon "live location" || { adb exec-out screencap -p > smoke/8e-no-live-notice.png; fail "no confirmation after Live"; }
 
+# 8f. Being rung: the friend rings this phone; the app says who, and Dismiss
+#     stops it (banner gone).
+$FRIEND ring "Smoke Test" || fail "friend could not ring"
+front
+wait_for 60 seen "Sam Friend is looking for this phone" || { adb exec-out screencap -p > smoke/8f-no-ring.png; fail "ring not shown in the app"; }
+adb exec-out screencap -p > smoke/8f-ringing.png
+tap "Dismiss"
+sleep 2
+seen "is looking for this phone" && fail "Dismiss did not stop the ring"
+
 # 9. Spoofed GPS: the emulator drives ~2 km north. The friend must see the
 #    new position and an (ongoing) trip, and our own Trips list must show it.
 lat=37.7749

@@ -9,6 +9,7 @@
 //!                            with a 6-minute stop before and after
 //!   crash                    real crash alert (not a test) at the last position
 //!   ok                       answer "I'm OK"
+//!   ring <name>              ring that member's phone (in every shared circle)
 //!   sync
 //!   status                   print members, positions and trips as JSON
 
@@ -96,6 +97,15 @@ fn main() {
             c.sync(now()).unwrap();
         }
         "sync" => {
+            c.sync(now()).unwrap();
+        }
+        "ring" => {
+            c.sync(now()).unwrap();
+            for ci in c.circles() {
+                for m in ci.members.iter().filter(|m| m.display_name == arg(4)) {
+                    c.ring_member(ci.id.clone(), m.id.clone(), now()).unwrap();
+                }
+            }
             c.sync(now()).unwrap();
         }
         "rings" => {

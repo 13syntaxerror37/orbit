@@ -53,6 +53,7 @@
             android:foregroundServiceType="location" />
 
         <receiver android:name=".Updater$InstallResult" android:exported="false" />
+        <receiver android:name=".RingDismissReceiver" android:exported="false" />
         <receiver android:name=".UpdatedReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

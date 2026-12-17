@@ -280,6 +280,7 @@ class MainActivity : ComponentActivity() {
         var sos by remember { mutableStateOf(false) }
         var sheet by remember { mutableStateOf<String?>(null) }
         var focus by remember { mutableStateOf<Member?>(null) }
+        var focusTick by remember { mutableIntStateOf(0) } // each tap on a member, even the same one again
         var tripsFor by remember { mutableStateOf<Member?>(null) }
         var shownTrip by remember { mutableStateOf<Trip?>(null) }
         val me by app.events.myLocation.collectAsState()
@@ -311,7 +312,7 @@ class MainActivity : ComponentActivity() {
         val problemNow by locationProblem.collectAsState()
 
             Box(Modifier.fillMaxSize()) {
-                OrbitMap(circle, focus, shownTrip, me, recenter)
+                OrbitMap(circle, focus, focusTick, shownTrip, me, recenter)
                 var tilesBroken by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     while (true) {
@@ -373,6 +374,25 @@ class MainActivity : ComponentActivity() {
                     Modifier.align(Alignment.TopCenter).statusBarsPadding()
                         .padding(top = (if (problem != null) topPad + 72.dp else topPad) + (if (shown != null) 60.dp else 0.dp), start = 16.dp, end = 16.dp),
                 )
+                // Someone is ringing this phone: say who, with a Dismiss button that stops the sound.
+                val ringer by app.events.ringingFrom.collectAsState()
+                ringer?.let { who ->
+                    Surface(
+                        shape = RoundedCornerShape(19.dp), color = OrbitColors.Sos, shadowElevation = 8.dp,
+                        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding()
+                            .padding(top = if (problem != null) topPad + 72.dp else topPad, start = 16.dp, end = 16.dp).fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("$who is looking for this phone", color = Color.White, style = OrbitType.chip)
+                                Text("Your phone is ringing", color = Color.White.copy(alpha = 0.9f), style = OrbitType.caption)
+                            }
+                            TextButton(onClick = { app.events.stopRing(this@MainActivity) }) {
+                                Text("Dismiss", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
                 if (tilesBroken) {
                     Surface(
                         onClick = { open("privacy") },
@@ -444,7 +464,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Column(Modifier.padding(top = 10.dp)) {
                             SheetContent(circle, sos,
-                                onFocus = { focus = it; shownTrip = null },
+                                onFocus = { focus = it; focusTick++; shownTrip = null },
                                 onTrips = { tripsFor = it; sheet = "trips" },
                                 onCheckIn = { circle?.let { c -> io { app.client.checkIn(c.id, "I'm here"); sendAndConfirm("Checked in ✓ Your circle was told you're here.", "No connection. Your check-in goes out when you're back online.") } } },
                                 onPlaces = { sheet = "places" },
@@ -729,10 +749,11 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun OrbitMap(circle: CircleSummary?, focus: Member?, trip: Trip?, me: android.location.Location?, recenter: Int) {
+    private fun OrbitMap(circle: CircleSummary?, focus: Member?, focusTick: Int, trip: Trip?, me: android.location.Location?, recenter: Int) {
         // Open on yourself once; after that only the recenter button moves the map to you.
         var centered by remember { mutableStateOf(false) }
         var handledRecenter by remember { mutableIntStateOf(0) }
+        val handledFocus = remember { intArrayOf(0) }
         val zoomedTrip = remember { arrayOfNulls<Trip>(1) }
         val myId = remember { runCatching { app.client.myId() }.getOrDefault("") }
         AndroidView(
@@ -857,9 +878,14 @@ class MainActivity : ComponentActivity() {
                         handledRecenter = recenter
                         map.controller.animateTo(mine, 17.0, 600L); centered = true
                     }
-                    focus?.lastFix != null -> focus.lastFix!!.let {
-                        if (map.zoomLevelDouble < 12.0) map.controller.setZoom(15.0)
-                        map.controller.animateTo(GeoPoint(it.lat, it.lon))
+                    // Tapping a member pans and zooms to them once; the map is then free to move.
+                    focusTick != handledFocus[0] && focus != null -> {
+                        handledFocus[0] = focusTick
+                        val f = (circle?.members?.firstOrNull { it.id == focus.id } ?: focus).lastFix
+                        val own = if (focus.id == myId) me?.let { GeoPoint(it.latitude, it.longitude) } else null
+                        val target = own ?: f?.let { GeoPoint(it.lat, it.lon) }
+                        if (target != null) { map.controller.animateTo(target, maxOf(map.zoomLevelDouble, 16.0), 600L); centered = true }
+                        else notice("${focus.displayName} hasn't shared a location yet")
                     }
                     !centered && mine != null -> {
                         map.controller.setZoom(16.0); map.controller.setCenter(mine); centered = true
