@@ -6,6 +6,7 @@ struct ContentView: View {
     @State private var selected = 0
     @State private var sheet: Sheet?
     @State private var focus: Member?
+    @State private var focusTick = 0 // each tap on a member, even the same one again
     @State private var tripsFor: Member?
     @State private var shownTrip: Trip?
     @State private var hasMyLocation = false
@@ -24,7 +25,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            OrbitMapView(client: model.client, members: circle?.members ?? [], places: circle?.places ?? [], focus: focus, trip: shownTrip)
+            OrbitMapView(client: model.client, members: circle?.members ?? [], places: circle?.places ?? [], focus: focus, focusTick: focusTick, trip: shownTrip)
                 .ignoresSafeArea()
 
             // Floating top bar: circle switcher and the always-visible sharing status.
@@ -136,6 +137,22 @@ struct ContentView: View {
             }
             if let p = page { pageView(p).transition(.move(edge: .trailing)).zIndex(9) }
 
+            // Someone is ringing this phone: say who, with a Dismiss button that stops the sound.
+            if let who = model.ringingFrom {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(who) is looking for this phone").font(.orbitChip)
+                        Text("Your phone is ringing").font(.orbitCaption).opacity(0.9)
+                    }
+                    Spacer()
+                    Button("Dismiss") { model.dismissRing() }.fontWeight(.bold)
+                }
+                .foregroundStyle(.white).padding(.horizontal, 16).padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: 19).fill(OrbitStyle.sos))
+                .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
+                .padding(.horizontal, 16).padding(.top, locationOff ? 136 : 64).zIndex(6)
+            }
+
             if let i = model.crashIncident { CrashOverlay(incident: i).transition(.opacity).zIndex(10) }
         }
         .onChange(of: model.sosActive) { _, on in if on { sosHidden = false; if sosStarted == 0 { sosStarted = Date().timeIntervalSince1970 } } else { sosStarted = 0 } }
@@ -212,7 +229,7 @@ struct ContentView: View {
                         let sorted = c.members.sorted { ($0.crash != nil && $0.crash?.phase != .okay ? 0 : 1) < ($1.crash != nil && $1.crash?.phase != .okay ? 0 : 1) }
                         ForEach(Array(sorted.enumerated()), id: \.element.id) { i, m in
                             if i > 0 { Hairline() }
-                            MemberCard(member: m, circle: c, onTrips: { tripsFor = m; sheet = .trips }).onTapGesture { focus = m; shownTrip = nil }
+                            MemberCard(member: m, circle: c, onTrips: { tripsFor = m; sheet = .trips }).onTapGesture { focus = m; focusTick += 1; shownTrip = nil }
                         }
                     }
                 }
@@ -418,6 +435,7 @@ struct OrbitMapView: UIViewRepresentable {
     let members: [Member]
     let places: [Place]
     let focus: Member?
+    var focusTick = 0
     var trip: Trip? = nil
 
     func makeUIView(context: Context) -> MKMapView {
@@ -461,8 +479,15 @@ struct OrbitMapView: UIViewRepresentable {
             map.setVisibleMapRect(line.boundingMapRect, edgePadding: UIEdgeInsets(top: 120, left: 40, bottom: 320, right: 40), animated: true)
             return
         }
-        if let f = focus?.lastFix {
-            map.setRegion(MKCoordinateRegion(center: .init(latitude: f.lat, longitude: f.lon), latitudinalMeters: 1200, longitudinalMeters: 1200), animated: true)
+        if focusTick != context.coordinator.handledFocus, let m = focus {
+            // Tapping a member pans and zooms to them once; the map is then free to move.
+            context.coordinator.handledFocus = focusTick
+            let f = members.first(where: { $0.id == m.id })?.lastFix ?? m.lastFix
+            let own = m.id == myId ? map.userLocation.location?.coordinate : nil
+            if let c = own ?? f.map({ CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }) {
+                map.setRegion(MKCoordinateRegion(center: c, latitudinalMeters: 800, longitudinalMeters: 800), animated: true)
+                context.coordinator.centered = true
+            }
         } else if !context.coordinator.centered {
             // Open on yourself: your blue dot, or your last shared position.
             if let me = map.userLocation.location?.coordinate ?? members.first(where: { $0.id == myId })?.lastFix.map({ CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }) {
@@ -478,6 +503,7 @@ struct OrbitMapView: UIViewRepresentable {
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         var centered = false
+        var handledFocus = 0
         weak var map: MKMapView?
         var myId = ""
         var members: [Member] = []

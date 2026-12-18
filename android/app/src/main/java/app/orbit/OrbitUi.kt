@@ -1,6 +1,7 @@
 package app.orbit
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -453,5 +455,32 @@ fun OrbitDialog(close: () -> Unit, content: @Composable ColumnScope.() -> Unit) 
         Surface(shape = RoundedCornerShape(25.dp), color = Orbit.c.screen, contentColor = Orbit.c.ink, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(21.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
         }
+    }
+}
+
+/**
+ * The Orbit logo (design/logo/orbit-logo.svg), drawn as the website does: a rounded
+ * gradient square, a ring, a centre dot and an orbit dot that can circle slowly.
+ */
+@Composable
+fun OrbitLogo(size: Dp, spin: Boolean = false) {
+    val angle = if (spin) {
+        val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "orbit")
+        t.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(12_000, easing = androidx.compose.animation.core.LinearEasing)), label = "dot").value
+    } else 0f
+    Canvas(Modifier.size(size).semantics { contentDescription = "Orbit" }) {
+        val u = this.size.width / 28f
+        drawRoundRect(
+            androidx.compose.ui.graphics.Brush.linearGradient(
+                0f to Color(0xFF4FD1BC), 0.55f to Color(0xFF0F9D8A), 1f to Color(0xFF0A6E61),
+                start = Offset.Zero, end = Offset(this.size.width, this.size.height)),
+            cornerRadius = CornerRadius(9 * u, 9 * u),
+        )
+        val c = Offset(14 * u, 14 * u)
+        drawCircle(Color.White.copy(alpha = 0.75f), 8.25f * u, c, style = Stroke(1.5f * u))
+        drawCircle(Color.White, 3 * u, c)
+        val a = Math.toRadians(angle.toDouble() - 90.0)
+        drawCircle(Color.White, 2.5f * u, Offset(c.x + 9 * u * Math.cos(a).toFloat(), c.y + 9 * u * Math.sin(a).toFloat()))
     }
 }

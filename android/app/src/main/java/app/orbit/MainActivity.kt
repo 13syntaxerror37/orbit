@@ -201,10 +201,7 @@ class MainActivity : ComponentActivity() {
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
               ) {
-                Box(
-                    Modifier.size(62.dp).clip(RoundedCornerShape(19.dp)).background(Orbit.c.accent),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.LocationOn, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
+                OrbitLogo(62.dp, spin = true)
                 Spacer(Modifier.height(8.dp))
                 Text("Welcome to Orbit", style = OrbitType.screenTitle, color = Orbit.c.ink)
                 BodyText(
@@ -264,6 +261,7 @@ class MainActivity : ComponentActivity() {
         var sos by remember { mutableStateOf(false) }
         var sheet by remember { mutableStateOf<String?>(null) }
         var focus by remember { mutableStateOf<Member?>(null) }
+        var focusTick by remember { mutableIntStateOf(0) } // each tap on a member, even the same one again
         var tripsFor by remember { mutableStateOf<Member?>(null) }
         var shownTrip by remember { mutableStateOf<Trip?>(null) }
         val me by app.events.myLocation.collectAsState()
@@ -298,8 +296,8 @@ class MainActivity : ComponentActivity() {
             Box(Modifier.fillMaxSize()) {
                 val dens = LocalDensity.current
                 val statusTop = WindowInsets.statusBars.getTop(dens)
-                OrbitMap(circle, focus, shownTrip, me, recenter, topPx = statusTop + with(dens) { (topPad + 8.dp).roundToPx() }, bottomPx = bottomPx,
-                    onMemberTap = { focus = it; shownTrip = null })
+                OrbitMap(circle, focus, focusTick, shownTrip, me, recenter, topPx = statusTop + with(dens) { (topPad + 8.dp).roundToPx() }, bottomPx = bottomPx,
+                    onMemberTap = { focus = it; focusTick++; shownTrip = null })
                 // Location off: one tap to the right Settings screen. (Some
                 // phones, e.g. with a screen overlay app, block the Allow
                 // buttons in the system prompt; Settings always works.)
@@ -346,6 +344,25 @@ class MainActivity : ComponentActivity() {
                     Modifier.align(Alignment.TopCenter).statusBarsPadding()
                         .padding(top = (if (problem != null) topPad + 72.dp else topPad) + (if (shown != null) 60.dp else 0.dp), start = 16.dp, end = 16.dp),
                 )
+                // Someone is ringing this phone: say who, with a Dismiss button that stops the sound.
+                val ringer by app.events.ringingFrom.collectAsState()
+                ringer?.let { who ->
+                    Surface(
+                        shape = RoundedCornerShape(19.dp), color = OrbitColors.Sos, shadowElevation = 8.dp,
+                        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding()
+                            .padding(top = if (problem != null) topPad + 72.dp else topPad, start = 16.dp, end = 16.dp).fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("$who is looking for this phone", color = Color.White, style = OrbitType.chip)
+                                Text("Your phone is ringing", color = Color.White.copy(alpha = 0.9f), style = OrbitType.caption)
+                            }
+                            TextButton(onClick = { app.events.stopRing(this@MainActivity) }) {
+                                Text("Dismiss", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
                 // Floating top bar, just under the status bar: see-through circle chip,
                 // Safety, and the always-visible sharing status.
                 Column(
@@ -402,7 +419,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Column(Modifier.padding(top = 10.dp)) {
                             SheetContent(circle, sos,
-                                onFocus = { focus = it; shownTrip = null },
+                                onFocus = { focus = it; focusTick++; shownTrip = null },
                                 onTrips = { tripsFor = it; sheet = "trips" },
                                 onCheckIn = { circle?.let { c -> io { app.client.checkIn(c.id, "I'm here"); sendAndConfirm("Checked in ✓ Your circle was told you're here.", "No connection. Your check-in goes out when you're back online.") } } },
                                 onPlaces = { sheet = "places" },
@@ -687,12 +704,13 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun OrbitMap(circle: CircleSummary?, focus: Member?, trip: Trip?, me: android.location.Location?, recenter: Int,
+    private fun OrbitMap(circle: CircleSummary?, focus: Member?, focusTick: Int, trip: Trip?, me: android.location.Location?, recenter: Int,
                          topPx: Int, bottomPx: Int, onMemberTap: (Member) -> Unit) {
         val myId = remember { runCatching { app.client.myId() }.getOrDefault("") }
         val myName = remember { getSharedPreferences("orbit", MODE_PRIVATE).getString("display_name", null) ?: "You" }
         val startAt = remember { ownLastPoint(this) }
-        OrbitMapView(circle, focus, trip, me, recenter, myId, myName, topPx, bottomPx, startAt, onMemberTap)
+        OrbitMapView(circle, focus, focusTick, trip, me, recenter, myId, myName, topPx, bottomPx, startAt, onMemberTap,
+            onNoLocation = { m -> notice("${m.displayName} hasn't shared a location yet") })
     }
 
     /** Your own most recent position: Orbit's history first, then the OS's last known fix. */

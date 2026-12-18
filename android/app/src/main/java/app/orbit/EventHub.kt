@@ -19,6 +19,8 @@ class EventHub {
     val circles = MutableStateFlow<List<CircleSummary>>(emptyList())
     /** Your own latest position, for the blue dot. Stays on the phone. */
     val myLocation = MutableStateFlow<android.location.Location?>(null)
+    /** Who is ringing this phone right now (shown in the app with a Dismiss button), or null. */
+    val ringingFrom = MutableStateFlow<String?>(null)
     private val _events = MutableSharedFlow<CircleEvent>(extraBufferCapacity = 64)
     val events = _events.asSharedFlow()
 
@@ -80,7 +82,13 @@ class EventHub {
                 return
             }
             is CircleEvent.CrashOkay -> Triple(OrbitApp.CH_SOS, "${name(e.circleId, e.memberId)} says they're OK", if (e.test) "That was a test crash alert" else "After the crash alert")
-            is CircleEvent.RingRequested -> { ring(ctx); Triple(OrbitApp.CH_SOS, "${name(e.circleId, e.fromMemberId)} is looking for this phone", "") }
+            is CircleEvent.RingRequested -> {
+                val who = name(e.circleId, e.fromMemberId)
+                ringingFrom.value = who
+                ring(ctx)
+                notifyRing(ctx, "ring/${e.circleId}/${e.fromMemberId}".hashCode(), "$who is looking for this phone")
+                return
+            }
             else -> return
         }
         val n = NotificationCompat.Builder(ctx, channel)
@@ -93,6 +101,32 @@ class EventHub {
             else -> e.hashCode()
         }
         ctx.getSystemService(NotificationManager::class.java).notify(id, n)
+    }
+
+    /** The ring notification: Dismiss silences it (so does swiping it away). */
+    private fun notifyRing(ctx: Context, id: Int, title: String) {
+        val stop = PendingIntent.getBroadcast(ctx, id, Intent(ctx, RingDismissReceiver::class.java).putExtra("id", id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(ctx, OrbitApp.CH_SOS)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle(title).setContentText("Tap Dismiss to stop the sound")
+            .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
+            .setContentIntent(openApp(ctx)).setAutoCancel(true)
+            .addAction(0, "Dismiss", stop).setDeleteIntent(stop)
+            .build()
+        synchronized(this) { ringIds += id }
+        ctx.getSystemService(NotificationManager::class.java).notify(id, n)
+    }
+    private val ringIds = mutableSetOf<Int>()
+
+    /** Stop the ring: sound off, ring notifications gone, banner in the app gone. */
+    @Synchronized
+    fun stopRing(ctx: Context) {
+        ringStop.removeCallbacksAndMessages(null)
+        ringing?.stop(); ringing = null
+        ringingFrom.value = null
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        ringIds.forEach { nm.cancel(it) }; ringIds.clear()
     }
 
     /**
@@ -112,6 +146,11 @@ class EventHub {
             play()
         }
         ringStop.removeCallbacksAndMessages(null)
-        ringStop.postDelayed({ synchronized(this) { ringing?.stop(); ringing = null } }, 20_000)
+        ringStop.postDelayed({ synchronized(this) { ringing?.stop(); ringing = null; ringingFrom.value = null } }, 20_000)
     }
+}
+
+/** The ring notification's Dismiss button (and swiping it away). */
+class RingDismissReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) = OrbitApp.instance.events.stopRing(ctx)
 }

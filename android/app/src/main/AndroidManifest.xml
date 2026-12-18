@@ -20,9 +20,11 @@
     <application
         android:name=".OrbitApp"
         android:label="Orbit"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.Orbit">
 
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:showWhenLocked="true" android:turnScreenOn="true">
             <intent-filter>
@@ -53,6 +55,7 @@
             android:foregroundServiceType="location" />
 
         <receiver android:name=".Updater$InstallResult" android:exported="false" />
+        <receiver android:name=".RingDismissReceiver" android:exported="false" />
         <receiver android:name=".UpdatedReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

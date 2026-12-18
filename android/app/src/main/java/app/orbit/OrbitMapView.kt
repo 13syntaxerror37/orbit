@@ -59,6 +59,8 @@ private fun mercY(lat: Double): Double {
 fun OrbitMapView(
     circle: CircleSummary?,
     focus: Member?,
+    /** Bumped on every tap on a member, even the same one again. */
+    focusTick: Int,
     trip: Trip?,
     me: android.location.Location?,
     recenter: Int,
@@ -69,6 +71,7 @@ fun OrbitMapView(
     bottomPx: Int,
     startAt: Pair<Double, Double>?,
     onMemberTap: (Member) -> Unit,
+    onNoLocation: (Member) -> Unit,
 ) {
     val ctx = LocalContext.current
     LaunchedEffect(Unit) { MapEngine.init(ctx) }
@@ -152,7 +155,9 @@ fun OrbitMapView(
         // a tapped member and a picked trip move it after that.
         var centered by remember { mutableStateOf(false) }
         var handledRecenter by remember { mutableIntStateOf(0) }
-        LaunchedEffect(engineUp, trip, focus?.id, focus?.lastFix, recenter, me != null) {
+        var handledFocus by remember { mutableIntStateOf(0) }
+        val noLocation by rememberUpdatedState(onNoLocation)
+        LaunchedEffect(engineUp, trip, focusTick, recenter, me != null) {
             if (!engineUp) return@LaunchedEffect
             if (trip != null && trip.path.size >= 2) {
                 val north = trip.path.maxOf { it.lat }; val south = trip.path.minOf { it.lat }
@@ -162,13 +167,20 @@ fun OrbitMapView(
                 OrbitBridge.nativeShowRect(north + span * 0.15, south - span * 0.9, east + span * 0.1, west - span * 0.1, 17, true)
                 return@LaunchedEffect
             }
-            val f = focus?.lastFix
             when {
                 recenter != handledRecenter && me != null -> {
                     handledRecenter = recenter
                     OrbitBridge.nativeSetCenter(me.latitude, me.longitude, 17, true); centered = true
                 }
-                f != null -> OrbitBridge.nativeSetCenter(f.lat, f.lon, maxOf(OrbitBridge.nativeGetZoom(), 15), true)
+                // Tapping a member flies to them once; the map is then free to move.
+                focusTick != handledFocus && focus != null -> {
+                    handledFocus = focusTick
+                    val own = if (focus.id == myId) me?.let { it.latitude to it.longitude } else null
+                    val target = own ?: (circle?.members?.firstOrNull { it.id == focus.id } ?: focus).lastFix?.let { it.lat to it.lon }
+                    if (target != null) {
+                        OrbitBridge.nativeSetCenter(target.first, target.second, maxOf(OrbitBridge.nativeGetZoom(), 16), true); centered = true
+                    } else noLocation(focus)
+                }
                 !centered && me != null -> { OrbitBridge.nativeSetCenter(me.latitude, me.longitude, 16, false); centered = true }
                 !centered -> {
                     val own = circle?.members?.firstOrNull { it.id == myId }?.lastFix?.let { it.lat to it.lon } ?: startAt

@@ -96,9 +96,7 @@ struct SetupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: "location.fill").font(.system(size: 30, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 62, height: 62).background(RoundedRectangle(cornerRadius: 19).fill(OrbitStyle.accent))
-                .padding(.bottom, 8)
+            OrbitLogo(size: 62, spin: true).padding(.bottom, 8)
             Text("Welcome to Orbit").font(.orbitScreenTitle).tracking(-0.78).foregroundStyle(OrbitStyle.ink)
             Text("Share your location privately with the people you choose. End-to-end encrypted and routed through Tor. You'll always see when you're sharing, and you can pause any time.")
                 .font(.orbitBody).lineSpacing(6).foregroundStyle(OrbitStyle.ink2)

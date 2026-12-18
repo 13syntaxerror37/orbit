@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Orbit logo (design/logo/orbit-logo.svg): ring, centre dot and orbit dot, inside the adaptive icon's safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M32.478,54.000a21.522,21.522 0 1,0 43.043,0a21.522,21.522 0 1,0 -43.043,0z" android:strokeColor="#FFFFFF" android:strokeAlpha="0.75" android:strokeWidth="3.913" android:fillColor="#00000000"/>
+    <path android:pathData="M46.174,54.000a7.826,7.826 0 1,0 15.652,0a7.826,7.826 0 1,0 -15.652,0z" android:fillColor="#FFFFFF"/>
+    <path android:pathData="M47.478,30.522a6.522,6.522 0 1,0 13.043,0a6.522,6.522 0 1,0 -13.043,0z" android:fillColor="#FFFFFF"/>
+</vector>
