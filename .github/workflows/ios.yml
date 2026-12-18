@@ -110,7 +110,7 @@ jobs:
           xcrun simctl privacy "$DEV" grant location "$BID" || true
           xcrun simctl location "$DEV" set 37.7749,-122.4194 || true
           # 1. First launch: setup screen.
-          xcrun simctl launch "$DEV" "$BID"
+          xcrun simctl launch --stdout="$PWD/ios-out-1.txt" --stderr="$PWD/ios-err-1.txt" "$DEV" "$BID"
           sleep 15
           xcrun simctl io "$DEV" screenshot ios-1-setup.png
           # Setup link: relay filled in, only the name asked for.
@@ -120,12 +120,14 @@ jobs:
           xcrun simctl spawn "$DEV" launchctl list | grep -i "$BID" || { echo "APP CRASHED ON FIRST LAUNCH"; CRASH=1; }
           # 2. Relaunch already configured (launch arguments set UserDefaults) against the local relay.
           xcrun simctl terminate "$DEV" "$BID" || true
-          xcrun simctl launch "$DEV" "$BID" -displayName "CI Tester" -relay "http://127.0.0.1:8080"
+          xcrun simctl launch --stdout="$PWD/ios-out-2.txt" --stderr="$PWD/ios-err-2.txt" "$DEV" "$BID" -displayName "CI Tester" -relay "http://127.0.0.1:8080"
           sleep 20
           xcrun simctl io "$DEV" screenshot ios-screenshot.png
           for f in ~/Library/Logs/DiagnosticReports/Orbit*; do [ -f "$f" ] && { echo "== crash report $f"; head -80 "$f"; }; done
-          [ -z "${CRASH:-}" ]
           xcrun simctl spawn "$DEV" log show --last 3m --style compact --predicate 'process == "Orbit"' > ios-app-log.txt || true
+          # The map engine's own log goes to stderr.
+          for f in ios-out-*.txt ios-err-*.txt; do [ -f "$f" ] && { echo "== $f"; tail -60 "$f"; }; done
+          [ -z "${CRASH:-}" ]
           # Fail if the app crashed (no longer running).
           xcrun simctl spawn "$DEV" launchctl list | grep -i "$BID"
 
@@ -242,7 +244,7 @@ jobs:
         run: |
           TAG="screens-$(echo "${{ github.ref_name }}" | tr '/' '-')"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --target "${{ github.sha }}" --title "Screenshots: ${{ github.ref_name }}" --notes "Test screenshots from a work branch."
-          for f in ios-*.png; do [ -f "$f" ] && gh release upload "$TAG" "$f" --clobber; done
+          for f in ios-*.png ios-*.txt; do [ -f "$f" ] && gh release upload "$TAG" "$f" --clobber; done
 
       # Only from main: work branches use the step above.
       - name: Publish screenshots
