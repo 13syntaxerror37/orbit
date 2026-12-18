@@ -165,12 +165,6 @@ final class AppModel: ObservableObject {
         if active {
             crash.refresh()
             if AppModel.online { Task.detached { await self.sync() } }
-            // Only while Orbit is open: load the map around you ahead of time
-            // (skipped when already cached, so repeat opens cost nothing).
-            DispatchQueue.global(qos: .utility).async {
-                let weekAgo = AppModel.nowMs() - 7 * 86_400_000
-                if let f = c.myHistory(sinceMs: weekAgo, simplifyM: 0).last { c.prefetchTiles(lat: f.lat, lon: f.lon, zoom: 16) }
-            }
         }
     }
 

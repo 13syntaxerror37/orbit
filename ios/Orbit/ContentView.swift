@@ -1,4 +1,3 @@
-import MapKit
 import SwiftUI
 
 struct ContentView: View {
@@ -14,6 +13,7 @@ struct ContentView: View {
     @State private var page: Page?
     @State private var pageBack: Page?
     @State private var sosHidden = false
+    @State private var cardHeight: CGFloat = 300
     @AppStorage("sosStarted") private var sosStarted: Double = 0
     enum Sheet: String, Identifiable { case places, trips; var id: String { rawValue } }
 
@@ -25,7 +25,8 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            OrbitMapView(client: model.client, members: circle?.members ?? [], places: circle?.places ?? [], focus: focus, focusTick: focusTick, trip: shownTrip)
+            OrbitMapView(client: model.client, members: circle?.members ?? [], places: circle?.places ?? [], focus: focus, focusTick: focusTick, trip: shownTrip,
+                         bottomInset: cardHeight)
                 .ignoresSafeArea()
 
             // Floating top bar: circle switcher and the always-visible sharing status.
@@ -72,6 +73,7 @@ struct ContentView: View {
 
             VStack(alignment: .trailing, spacing: 12) {
                 Spacer()
+                MapStatusCard()
                 // Recenter: zoom back to your blue dot.
                 Button { focus = nil; shownTrip = nil; NotificationCenter.default.post(name: .orbitRecenter, object: nil) } label: {
                     Image(systemName: hasMyLocation ? "location.fill" : "location").font(.system(size: 17, weight: .semibold))
@@ -81,6 +83,7 @@ struct ContentView: View {
                 .foregroundStyle(hasMyLocation ? OrbitStyle.accentInk : OrbitStyle.ink3).padding(.trailing, 16)
                 .accessibilityLabel("Center on my location")
                 bottomCard
+                    .background(GeometryReader { g in Color.clear.onAppear { cardHeight = g.size.height }.onChange(of: g.size.height) { _, h in cardHeight = h } })
             }.ignoresSafeArea(edges: .bottom)
 
             // Location off for Orbit: one tap to its Settings page.
@@ -424,193 +427,4 @@ struct PlacesSheet: View {
             .padding(.horizontal, 19).padding(.top, 24).padding(.bottom, 27)
         }
     }
-}
-
-final class MemberAnnotation: MKPointAnnotation {
-    var member: Member?
-}
-
-struct OrbitMapView: UIViewRepresentable {
-    let client: OrbitClient
-    let members: [Member]
-    let places: [Place]
-    let focus: Member?
-    var focusTick = 0
-    var trip: Trip? = nil
-
-    func makeUIView(context: Context) -> MKMapView {
-        let map = MKMapView()
-        map.delegate = context.coordinator
-        map.showsCompass = false
-        map.pointOfInterestFilter = .excludingAll
-        // One world only: keep the camera over it (no repeats beside it).
-        map.setCameraBoundary(MKMapView.CameraBoundary(mapRect: .world), animated: false)
-        map.addOverlay(TorTileOverlay(client: client), level: .aboveLabels)
-        // Your own position as the standard blue dot (only while the map is on screen).
-        map.showsUserLocation = true
-        context.coordinator.map = map
-        context.coordinator.myId = client.myId()
-        context.coordinator.client = client
-        context.coordinator.members = members
-        return map
-    }
-
-    func updateUIView(_ map: MKMapView, context: Context) {
-        context.coordinator.members = members
-        map.removeAnnotations(map.annotations)
-        map.removeOverlays(map.overlays.filter { $0 is MKCircle })
-        for p in places { map.addOverlay(MKCircle(center: .init(latitude: p.lat, longitude: p.lon), radius: CLLocationDistance(p.radiusM))) }
-        let myId = context.coordinator.myId
-        let pins = members.compactMap { m -> MemberAnnotation? in
-            // You are the blue dot; no second pin for yourself.
-            guard let f = m.lastFix, m.id != myId || map.userLocation.location == nil else { return nil }
-            let a = MemberAnnotation()
-            a.member = m
-            a.coordinate = .init(latitude: f.lat, longitude: f.lon)
-            a.title = m.displayName
-            return a
-        }
-        map.addAnnotations(pins)
-        map.removeOverlays(map.overlays.filter { $0 is MKPolyline })
-        if let t = trip, t.path.count >= 2 {
-            let coords = t.path.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
-            let line = MKPolyline(coordinates: coords, count: coords.count)
-            map.addOverlay(line, level: .aboveLabels)
-            map.setVisibleMapRect(line.boundingMapRect, edgePadding: UIEdgeInsets(top: 120, left: 40, bottom: 320, right: 40), animated: true)
-            return
-        }
-        if focusTick != context.coordinator.handledFocus, let m = focus {
-            // Tapping a member pans and zooms to them once; the map is then free to move.
-            context.coordinator.handledFocus = focusTick
-            let f = members.first(where: { $0.id == m.id })?.lastFix ?? m.lastFix
-            let own = m.id == myId ? map.userLocation.location?.coordinate : nil
-            if let c = own ?? f.map({ CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }) {
-                map.setRegion(MKCoordinateRegion(center: c, latitudinalMeters: 800, longitudinalMeters: 800), animated: true)
-                context.coordinator.centered = true
-            }
-        } else if !context.coordinator.centered {
-            // Open on yourself: your blue dot, or your last shared position.
-            if let me = map.userLocation.location?.coordinate ?? members.first(where: { $0.id == myId })?.lastFix.map({ CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }) {
-                map.setRegion(MKCoordinateRegion(center: me, latitudinalMeters: 1000, longitudinalMeters: 1000), animated: false)
-                context.coordinator.centered = true
-            } else if !pins.isEmpty {
-                map.showAnnotations(pins, animated: false)
-            }
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    final class Coordinator: NSObject, MKMapViewDelegate {
-        var centered = false
-        var handledFocus = 0
-        weak var map: MKMapView?
-        var myId = ""
-        var members: [Member] = []
-        var client: OrbitClient?
-        private var recenterObserver: NSObjectProtocol?
-
-        override init() {
-            super.init()
-            recenterObserver = NotificationCenter.default.addObserver(forName: .orbitRecenter, object: nil, queue: .main) { [weak self] _ in
-                self?.recenter()
-            }
-        }
-
-        /// The recenter button: zoom to your blue dot.
-        func recenter() {
-            guard let map, let me = map.userLocation.location?.coordinate else { return }
-            map.setRegion(MKCoordinateRegion(center: me, latitudinalMeters: 600, longitudinalMeters: 600), animated: true)
-            centered = true
-        }
-
-        func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
-            NotificationCenter.default.post(name: .orbitHasMyLocation, object: nil)
-            LocationManager.diag["blue_dot"] = userLocation.location?.coordinate.latitude ?? 0
-            if !centered, let me = userLocation.location?.coordinate {
-                mapView.setRegion(MKCoordinateRegion(center: me, latitudinalMeters: 1000, longitudinalMeters: 1000), animated: false)
-                centered = true
-                if let c = client { DispatchQueue.global(qos: .utility).async { c.prefetchTiles(lat: me.latitude, lon: me.longitude, zoom: 16) } }
-            }
-        }
-
-        /// The map stopped moving: load the tiles around the screen and one
-        /// zoom level in and out, so the next pan or zoom comes from the phone.
-        private var settle: DispatchWorkItem?
-        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-            settle?.cancel()
-            // Don't zoom out past the world filling the screen (MapKit would
-            // otherwise show copies of it side by side).
-            let world = MKMapRect.world, v = mapView.visibleMapRect
-            let over = max(v.size.width / world.size.width, v.size.height / world.size.height)
-            if over > 1.001 {
-                let w = v.size.width / over, h = v.size.height / over
-                let x = min(max(v.midX - w / 2, world.minX), world.maxX - w)
-                let y = min(max(v.midY - h / 2, world.minY), world.maxY - h)
-                mapView.setVisibleMapRect(MKMapRect(x: x, y: y, width: w, height: h), animated: true)
-                return
-            }
-            guard let c = client else { return }
-            let r = mapView.region
-            let width = Double(mapView.bounds.width)
-            guard r.span.longitudeDelta > 0, width > 0 else { return }
-            // The tile zoom MapKit draws at for this view (tiles are 256 points).
-            let z = max(0, min(19, Int((log2(360.0 * width / (r.span.longitudeDelta * 256.0))).rounded())))
-            let n = r.center.latitude + r.span.latitudeDelta / 2, s = r.center.latitude - r.span.latitudeDelta / 2
-            let e = r.center.longitude + r.span.longitudeDelta / 2, w = r.center.longitude - r.span.longitudeDelta / 2
-            let item = DispatchWorkItem {
-                DispatchQueue.global(qos: .utility).async { c.prefetchView(zoom: UInt8(z), north: n, south: s, east: e, west: w) }
-            }
-            settle = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: item)
-        }
-
-        func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
-            if let u = annotation as? MKUserLocation {
-                // You: your own pin with two soft pulse rings (spec: live map).
-                let v = mapView.dequeueReusableAnnotationView(withIdentifier: "me") ?? MKAnnotationView(annotation: u, reuseIdentifier: "me")
-                v.annotation = u
-                let mine = members.first { $0.id == myId }
-                var paused = false
-                if let m = mine, case .paused = m.sharing { paused = true }
-                v.image = OrbitStyle.pin(id: myId, name: mine?.displayName ?? (UserDefaults.standard.string(forKey: "displayName") ?? "You"),
-                                         sos: mine?.sosActive ?? false, paused: paused, mine: true)
-                v.canShowCallout = false
-                return v
-            }
-            guard let a = annotation as? MemberAnnotation, let m = a.member else { return nil }
-            let v = mapView.dequeueReusableAnnotationView(withIdentifier: "member") ?? MKAnnotationView(annotation: a, reuseIdentifier: "member")
-            v.annotation = a
-            var paused = false
-            if case .paused = m.sharing { paused = true }
-            v.image = OrbitStyle.pin(id: m.id, name: m.displayName, sos: m.sosActive, paused: paused)
-            v.canShowCallout = true
-            return v
-        }
-
-        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-            if let t = overlay as? MKTileOverlay { return MKTileOverlayRenderer(tileOverlay: t) }
-            if let l = overlay as? MKPolyline {
-                let r = MKPolylineRenderer(polyline: l)
-                r.strokeColor = UIColor(OrbitStyle.indigo)
-                r.lineWidth = 4
-                r.lineCap = .round
-                return r
-            }
-            if let c = overlay as? MKCircle {
-                let r = MKCircleRenderer(circle: c)
-                r.fillColor = OrbitStyle.accentUI.withAlphaComponent(0.16)
-                r.strokeColor = OrbitStyle.accentUI.withAlphaComponent(0.6)
-                r.lineWidth = 2
-                return r
-            }
-            return MKOverlayRenderer(overlay: overlay)
-        }
-    }
-}
-
-extension Notification.Name {
-    static let orbitRecenter = Notification.Name("orbitRecenter")
-    static let orbitHasMyLocation = Notification.Name("orbitHasMyLocation")
-    static let orbitCIPage = Notification.Name("orbitCIPage")
 }

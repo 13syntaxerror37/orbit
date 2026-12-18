@@ -10,9 +10,30 @@ targets:
     sources:
       - Orbit
       - Generated            # orbit.swift from scripts/build-ios.sh
+      # Map engine data (fonts, styles, symbols) from scripts/fetch-comaps-ios.sh
+      - path: MapData/CoMapsData
+        type: folder
+        buildPhase: resources
     dependencies:
       - framework: Frameworks/OrbitCore.xcframework   # from scripts/build-ios.sh
         embed: false
+      - framework: Frameworks/OrbitMapKit.xcframework # map engine, scripts/fetch-comaps-ios.sh
+        embed: false
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: QuartzCore.framework
+      - sdk: CoreText.framework
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: Network.framework
+      - sdk: libz.tbd
+      - sdk: libsqlite3.tbd
+    postCompileScripts:
+      # The engine loads its Metal shaders as shaders_metal.metallib from the bundle.
+      - name: Map shaders
+        script: |
+          cp "${SRCROOT}/MapData/shaders_metal-${PLATFORM_NAME}.metallib" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/shaders_metal.metallib"
+        basedOnDependencyAnalysis: false
     info:
       path: Orbit/Info.plist
       properties:
@@ -28,7 +49,10 @@ targets:
         OrbitRelay: "http://REPLACE_WITH_YOUR_RELAY.onion"
     settings:
       base:
-        OTHER_LDFLAGS: "-lc++"
+        OTHER_LDFLAGS: "-lc++ -ObjC"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # The map engine is built for arm64 only (Apple silicon simulators and phones).
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         SWIFT_VERSION: "5.0"
         PRODUCT_BUNDLE_IDENTIFIER: app.orbit
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

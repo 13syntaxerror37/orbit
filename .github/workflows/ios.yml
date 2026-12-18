@@ -51,6 +51,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          command -v sha256sum >/dev/null || { sha256sum() { shasum -a 256 "$@"; }; export -f sha256sum; }
           KEY=$(comaps/ios/key.sh)
           (cd out && zip -q -r -y ../comaps-ios-$KEY.zip OrbitMapKit.xcframework CoMapsData shaders_metal-*.metallib)
           ls -l comaps-ios-$KEY.zip
@@ -73,6 +74,11 @@ jobs:
 
       - name: Build Rust core xcframework + Swift bindings
         run: scripts/build-ios.sh
+
+      - name: Fetch the map engine (CoMaps)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-comaps-ios.sh
 
       - name: Generate Xcode project
         run: brew install xcodegen && cd ios && xcodegen
@@ -126,14 +132,13 @@ jobs:
       - name: Build the scripted friend phone
         run: cargo build -p orbit-core --example friend --no-default-features
 
-      # End to end on the simulator: map tiles through the relay, join a
+      # End to end on the simulator: the offline map engine draws, join a
       # friend's circle by invite, see their drive as a trip and their crash
       # alert, and drive the simulator itself along a spoofed GPS route.
       - name: End-to-end test with a friend, trips, crash alert and spoofed GPS
         run: |
           set -x
-          ./target/debug/orbit-relay --listen 127.0.0.1:8081 \
-            --tiles 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' > relay2.log 2>&1 &
+          ./target/debug/orbit-relay --listen 127.0.0.1:8081 > relay2.log 2>&1 &
           sleep 2
           DEV=$(xcrun simctl list devices booted -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for v in d.values() for x in v))")
           APP=$(find ios/build/Build/Products -name 'Orbit.app' -maxdepth 3 | head -1)
@@ -176,7 +181,7 @@ jobs:
           import json
           r = json.load(open('ios-report.json'))
           print("location diag:", r.get('location'))
-          assert r['tiles_cached'] > 0, "no map tiles drawn"
+          assert r['map_drawn'], "the map engine never drew"
           road = [c for c in r['circles'] if c['circle'] == 'Road trip']
           assert road, "did not join the friend's circle"
           sam = [m for m in road[0]['members'] if m['name'] == 'Sam Friend'][0]

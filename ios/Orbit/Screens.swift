@@ -224,6 +224,7 @@ struct SettingsPage: View {
             OrbitGroup {
                 GroupRow(title: "Privacy & data", subtitle: "Location history, relay server, app version", icon: "lock.fill", chevron: true, onTap: { open(.privacy) })
             }
+            OfflineMapsSection()
         }
         .onAppear { crash = model.client.crashDetectionEnabled(); phone = model.client.myPhone() }
         .sheet(isPresented: $editPhone) {

@@ -235,7 +235,7 @@ enum CIHarness {
         let report: [String: Any] = [
             "circles": circles,
             "my_trips_km": ((try? c.trips(circleId: "", memberId: c.myId(), nowMs: now)) ?? []).map { $0.distanceM / 1000 },
-            "tiles_cached": TorTileOverlay.loaded,
+            "map_drawn": MapEngine.drawn,
             "error": model.error ?? "",
             "location": LocationManager.diag,
         ]
