@@ -212,10 +212,21 @@ object MapEngine {
     /** Region maps on the phone, for Settings. */
     fun downloaded(): List<CountryItem> {
         if (!ready.value) return emptyList()
-        val out = ArrayList<CountryItem>()
-        MapManager.nativeListItems(null, 0.0, 0.0, false, true, out)
-        return out.filter { it.status == CountryItem.STATUS_DONE || it.status == CountryItem.STATUS_UPDATABLE }
-            .sortedBy { it.name }
+        // Walk down to the downloaded leaves: a country with one region on the
+        // phone is listed as a "partly" downloaded group.
+        val leaves = ArrayList<CountryItem>()
+        val todo = ArrayDeque<String?>().apply { add(null) }
+        while (todo.isNotEmpty()) {
+            val root = todo.removeFirst()
+            val out = ArrayList<CountryItem>()
+            MapManager.nativeListItems(root, 0.0, 0.0, false, true, out)
+            for (it in out) {
+                if (it.id == root) continue
+                if (it.isExpandable) todo.add(it.id)
+                else if (it.status == CountryItem.STATUS_DONE || it.status == CountryItem.STATUS_UPDATABLE) leaves.add(it)
+            }
+        }
+        return leaves.sortedBy { it.name }
     }
 
     fun delete(id: String) = MapManager.nativeDelete(id)

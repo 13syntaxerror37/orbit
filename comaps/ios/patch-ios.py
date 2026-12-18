@@ -1,0 +1,46 @@
+"""Orbit's changes to CoMaps for iOS: every download through Orbit's Tor proxy.
+
+1. Map files download with the ordinary HTTP downloader instead of iOS
+   background sessions (those run outside the app, where the app's local
+   proxy can't be reached).
+2. The one URL session CoMaps uses goes through the HTTP CONNECT proxy on
+   127.0.0.1 whose port Orbit stores in NSUserDefaults "OrbitMapProxyPort".
+"""
+import re, sys
+src = sys.argv[1]
+
+p = f"{src}/libs/storage/CMakeLists.txt"
+s = open(p).read()
+s = s.replace("""if (PLATFORM_IPHONE)
+  append(SRC
+    background_downloading/downloader_adapter_ios.h""", """if (FALSE)  # Orbit: no background sessions
+  append(SRC
+    background_downloading/downloader_adapter_ios.h""")
+assert "if (FALSE)  # Orbit" in s
+open(p, "w").write(s)
+
+p = f"{src}/libs/platform/http_session_manager.mm"
+s = open(p).read()
+old = "_session = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration]"
+assert old in s
+s = s.replace(old, "_session = [NSURLSession sessionWithConfiguration:OrbitProxiedConfiguration()")
+s = s.replace("@implementation HttpSessionManager", """#import <Network/Network.h>
+
+// Orbit: all of CoMaps' HTTP(S) goes through Orbit's local Tor proxy (HTTP
+// CONNECT on 127.0.0.1). Port 1 (nothing listens) when Orbit has none, so
+// requests fail rather than go out directly.
+static NSURLSessionConfiguration * OrbitProxiedConfiguration()
+{
+  NSURLSessionConfiguration * c = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+  NSInteger port = [NSUserDefaults.standardUserDefaults integerForKey:@"OrbitMapProxyPort"];
+  if (port <= 0)
+    port = 1;
+  nw_endpoint_t ep = nw_endpoint_create_host("127.0.0.1", [NSString stringWithFormat:@"%ld", (long)port].UTF8String);
+  nw_proxy_config_t proxy = nw_proxy_config_create_http_connect(ep, nil);
+  c.proxyConfigurations = @[ proxy ];
+  return c;
+}
+
+@implementation HttpSessionManager""", 1)
+open(p, "w").write(s)
+print("patched for iOS")

@@ -14,7 +14,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The offline map engine (CoMaps) for iOS, built once per version and kept
+  # on the "comaps-sdk" release like the Android one.
+  comaps-check:
+    runs-on: ubuntu-latest
+    outputs:
+      have: ${{ steps.look.outputs.have }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          KEY=$(comaps/ios/key.sh)
+          if gh release view comaps-sdk --json assets -q '.assets[].name' 2>/dev/null | grep -qx "comaps-ios-$KEY.zip"; then
+            echo "have=yes" >> "$GITHUB_OUTPUT"; else echo "have=no" >> "$GITHUB_OUTPUT"; fi
+
+  comaps-build:
+    needs: comaps-check
+    if: needs.comaps-check.outputs.have != 'yes'
+    runs-on: macos-15
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          brew install ninja qt optipng ccache || true
+          pip3 install "protobuf<3.21" --break-system-packages
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: comaps-ios
+          max-size: 2G
+      - name: Build CoMaps for iOS
+        run: comaps/ios/build-ios.sh out
+      - name: Keep it on the comaps-sdk release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          KEY=$(comaps/ios/key.sh)
+          (cd out && zip -q -r -y ../comaps-ios-$KEY.zip OrbitMapKit.xcframework CoMapsData shaders_metal-*.metallib)
+          ls -l comaps-ios-$KEY.zip
+          gh release view comaps-sdk >/dev/null 2>&1 || gh release create comaps-sdk --prerelease --title "CoMaps SDK builds" --notes "Prebuilt CoMaps engine builds used by Orbit."
+          gh release upload comaps-sdk comaps-ios-$KEY.zip --clobber
+
   simulator:
+    needs: [comaps-check, comaps-build]
+    if: always() && needs.comaps-check.result == 'success' && needs.comaps-build.result != 'failure' && needs.comaps-build.result != 'cancelled'
     runs-on: macos-15
     timeout-minutes: 75
     steps:
