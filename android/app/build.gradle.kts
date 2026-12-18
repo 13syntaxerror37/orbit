@@ -26,6 +26,11 @@ android {
     // Compress native libraries in the APK (the map engine's are big): a
     // much smaller download, unpacked once at install.
     packaging { jniLibs { useLegacyPackaging = true } }
+    // The map engine reads its data files (styles, fonts, classificator) straight
+    // out of the APK and can't read zip-compressed entries.
+    androidResources {
+        noCompress += listOf("txt", "bin", "html", "png", "json", "mwm", "ttf", "sdf", "ui", "config", "csv", "spv", "obj")
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
