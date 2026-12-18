@@ -33,7 +33,11 @@
 
 #include "base/logging.hpp"
 
+#include <atomic>
+#include <cxxabi.h>
+#include <dlfcn.h>
 #include <functional>
+#include <typeinfo>
 #include <memory>
 #include <vector>
 
@@ -106,6 +110,26 @@ static void ReportRegion()
 
 @implementation OMKEngine
 
+// While the engine starts, log every C++ exception it throws (type and call
+// stack): one thrown inside the Framework constructor ends the app without a
+// message. Engine code linked into this library calls this __cxa_throw, which
+// passes on to the system one.
+static std::atomic<bool> g_logThrows{false};
+extern "C" void __cxa_throw(void * obj, std::type_info * tinfo, void (*dest)(void *))
+{
+  using Real = void (*)(void *, std::type_info *, void (*)(void *));
+  static Real real = reinterpret_cast<Real>(dlsym(RTLD_NEXT, "__cxa_throw"));
+  if (g_logThrows.load())
+  {
+    int status = 0;
+    char * name = abi::__cxa_demangle(tinfo->name(), nullptr, nullptr, &status);
+    NSLog(@"OrbitMapKit: exception %s thrown at:\n%@", name ? name : tinfo->name(), NSThread.callStackSymbols);
+    free(name);
+  }
+  real(obj, tinfo, dest);
+  __builtin_unreachable();
+}
+
 // The engine's start-up steps one by one, each caught, so a missing file or
 // setting is logged with its reason. (Inside the Framework constructor an
 // exception ends the app without a message.)
@@ -149,7 +173,9 @@ static BOOL OrbitProbe()
   }
   if (!OrbitProbe())
     return NO;
+  g_logThrows = true;
   g_framework = new Framework();
+  g_logThrows = false;
   // Flat map only: no 3D buildings or tilted view (less GPU work; the overlay stays exact).
   F().Allow3dMode(false, false);
   F().Save3dMode(false, false);
