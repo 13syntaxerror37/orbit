@@ -88,7 +88,8 @@ jobs:
         run: |
           DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']))")
           echo "SIM_DEV=$DEV" >> "$GITHUB_ENV"
-          xcrun simctl boot "$DEV" || true
+          # In the background: "boot" itself waits until the simulator is up.
+          nohup xcrun simctl boot "$DEV" > /tmp/sim-boot.log 2>&1 &
 
       - uses: dtolnay/rust-toolchain@stable
         with:
