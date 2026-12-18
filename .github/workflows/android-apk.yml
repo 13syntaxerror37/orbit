@@ -114,6 +114,8 @@ jobs:
   # first runner's disk, and the emulator image needs several GB.
   emulator-test:
     needs: build
+    # Runs although sdk-build was skipped (the map engine was already built).
+    if: always() && needs.build.result == 'success'
     runs-on: ubuntu-latest
     # Includes downloading map files over Tor.
     timeout-minutes: 75
@@ -188,7 +190,7 @@ jobs:
   release:
     needs: [build, emulator-test]
     # Only on request, after the Android and iOS tests have both been checked.
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish
+    if: always() && needs.build.result == 'success' && needs.emulator-test.result == 'success' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
