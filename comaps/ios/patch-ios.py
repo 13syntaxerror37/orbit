@@ -58,4 +58,12 @@ static NSURLSessionConfiguration * OrbitProxiedConfiguration()
 
 @implementation HttpSessionManager""", 1)
 open(p, "w").write(s)
+# No link-time optimisation: with it the static libraries hold LLVM bitcode,
+# which libtool and xcodebuild -create-xcframework can't package.
+p = f"{src}/CMakeLists.txt"
+s = open(p).read()
+assert "set (CMAKE_INTERPROCEDURAL_OPTIMIZATION True)" in s
+s = s.replace("set (CMAKE_INTERPROCEDURAL_OPTIMIZATION True)", "set (CMAKE_INTERPROCEDURAL_OPTIMIZATION False)")
+open(p, "w").write(s)
+
 print("patched for iOS")
