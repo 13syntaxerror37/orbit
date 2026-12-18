@@ -25,6 +25,12 @@ p = f"{src}/libs/platform/CMakeLists.txt"
 s = open(p).read()
 assert "    http_user_agent_ios.mm\n" in s
 s = s.replace("    http_user_agent_ios.mm\n", "    http_session_manager.mm\n", 1)
+# ed25519_apple.mm needs the app's Swift code; use the portable one (as Android does).
+assert "    crypto/ed25519_apple.mm\n" in s
+s = s.replace("    crypto/ed25519_apple.mm\n", "    crypto/ed25519_monocypher.cpp\n", 1)
+old = "if (NOT PLATFORM_IPHONE)\n  target_link_libraries(${PROJECT_NAME} PUBLIC monocypher)"
+assert old in s
+s = s.replace(old, "if (TRUE)\n  target_link_libraries(${PROJECT_NAME} PUBLIC monocypher)")
 open(p, "w").write(s)
 
 p = f"{src}/libs/platform/http_session_manager.mm"
@@ -45,7 +51,8 @@ static NSURLSessionConfiguration * OrbitProxiedConfiguration()
     port = 1;
   nw_endpoint_t ep = nw_endpoint_create_host("127.0.0.1", [NSString stringWithFormat:@"%ld", (long)port].UTF8String);
   nw_proxy_config_t proxy = nw_proxy_config_create_http_connect(ep, nil);
-  c.proxyConfigurations = @[ proxy ];
+  // proxyConfigurations (iOS 17) set by name: the CMake build doesn't see it in the headers.
+  [c setValue:@[ proxy ] forKey:@"proxyConfigurations"];
   return c;
 }
 

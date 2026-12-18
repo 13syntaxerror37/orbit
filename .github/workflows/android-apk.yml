@@ -176,7 +176,7 @@ jobs:
         run: |
           TAG="screens-$(echo "${{ github.ref_name }}" | tr '/' '-')"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --target "${{ github.sha }}" --title "Screenshots: ${{ github.ref_name }}" --notes "Test screenshots from a work branch."
-          for f in smoke/*.png smoke/ui.xml orbit-test.apk; do [ -f "$f" ] && gh release upload "$TAG" "$f" --clobber; done
+          for f in smoke/*.png smoke/ui.xml smoke/logcat.txt orbit-test.apk; do [ -f "$f" ] && gh release upload "$TAG" "$f" --clobber; done
 
       # Only from main: work branches use the step above.
       - name: Publish screenshots

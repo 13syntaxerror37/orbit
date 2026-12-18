@@ -33,7 +33,7 @@ lib_for() { # lib_for <sdk> <build-dir>: one static library with the engine and 
   cmake -S . -B "$b" -G Ninja -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_BUILD_TYPE=Release -DSKIP_TESTS=ON -DSKIP_TOOLS=ON -DSKIP_QT_GUI=ON \
     -DCMAKE_UNITY_BUILD=ON -DUSE_CCACHE=ON
-  cmake --build "$b" --target orbit_map_kit
+  cmake --build "$b" --target orbit_map_kit -- -k 0  # report every compile error at once
   find "$b" -name '*.a' > "$b/libs.txt"
   libtool -static -o "$b/libOrbitMapKit.a" $(cat "$b/libs.txt") 2>&1 | grep -v "has no symbols" || true
 }
