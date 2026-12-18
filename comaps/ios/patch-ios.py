@@ -66,4 +66,13 @@ assert "set (CMAKE_INTERPROCEDURAL_OPTIMIZATION True)" in s
 s = s.replace("set (CMAKE_INTERPROCEDURAL_OPTIMIZATION True)", "set (CMAKE_INTERPROCEDURAL_OPTIMIZATION False)")
 open(p, "w").write(s)
 
+# Map styles: Orbit ships the standard (light/dark) style that Android uses,
+# not the iPhone app's per-transport "walking" styles.
+p = f"{src}/libs/indexer/map_style.cpp"
+s = open(p).read()
+assert s.count("#ifdef OMIM_OS_ANDROID") == 1 and s.count("#ifndef OMIM_OS_ANDROID") == 1
+s = s.replace("#ifdef OMIM_OS_ANDROID", "#if 1  // Orbit: standard styles everywhere")
+s = s.replace("#ifndef OMIM_OS_ANDROID", "#if 0  // Orbit: standard styles everywhere")
+open(p, "w").write(s)
+
 print("patched for iOS")
