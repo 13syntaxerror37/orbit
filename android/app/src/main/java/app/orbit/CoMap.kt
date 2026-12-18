@@ -55,6 +55,8 @@ object MapEngine {
         val app = ctx.applicationContext
         routeOverTor()
         try {
+            // The engine asks this about the network before each download.
+            app.organicmaps.sdk.util.ConnectionState.INSTANCE.initialize(app)
             val o = OrganicMaps(
                 app, "orbit", app.packageName, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME,
                 "${app.packageName}.maps", NoGps,

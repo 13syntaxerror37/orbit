@@ -23,6 +23,9 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     buildFeatures { compose = true; buildConfig = true }
+    // Compress native libraries in the APK (the map engine's are big): a
+    // much smaller download, unpacked once at install.
+    packaging { jniLibs { useLegacyPackaging = true } }
     buildTypes {
         release {
             isMinifyEnabled = true
