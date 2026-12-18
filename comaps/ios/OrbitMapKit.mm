@@ -23,8 +23,15 @@
 
 #include "geometry/mercator.hpp"
 
+#include "editor/osm_editor.hpp"
+#include "indexer/classificator_loader.hpp"
+#include "indexer/map_style_reader.hpp"
+#include "map/gps_tracker.hpp"
+#include "storage/country_info_getter.hpp"
+
 #include "base/logging.hpp"
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -97,6 +104,28 @@ static void ReportRegion()
 
 @implementation OMKEngine
 
+// The engine's start-up steps one by one, each caught, so a missing file or
+// setting is logged with its reason. (Inside the Framework constructor an
+// exception ends the app without a message.)
+static BOOL OrbitProbe()
+{
+  BOOL ok = YES;
+  auto step = [&ok](char const * name, std::function<void()> const & fn) {
+    try { fn(); }
+    catch (std::exception const & e) { ok = NO; NSLog(@"OrbitMapKit: %s failed: %s", name, e.what()); }
+    catch (...) { ok = NO; NSLog(@"OrbitMapKit: %s failed", name); }
+  };
+  step("classificator.txt", [] { GetPlatform().GetReader("classificator.txt"); });
+  step("types.txt", [] { GetPlatform().GetReader("types.txt"); });
+  step("drawing rules", [] { GetStyleReader().GetDrawingRulesReader(); });
+  step("classificator", [] { classificator::Load(); });
+  step("country info", [] { storage::CountryInfoReader::CreateCountryInfoGetter(GetPlatform()); });
+  step("gps track", [] { GpsTracker::Instance(); });
+  step("editor", [] { osm::Editor::Instance(); });
+  NSLog(@"OrbitMapKit: start-up checks %s", ok ? "passed" : "failed");
+  return ok;
+}
+
 + (BOOL)startWithResources:(NSString *)resources storage:(NSString *)storage proxyPort:(int)proxyPort
 {
   if (g_framework)
@@ -108,6 +137,8 @@ static void ReportRegion()
   pl.SetResourceDir(std::string(resources.UTF8String) + "/");
   pl.SetWritableDirForTests(std::string(storage.UTF8String) + "/");
   pl.SetSettingsDir(std::string(storage.UTF8String) + "/");
+  if (!OrbitProbe())
+    return NO;
   g_framework = new Framework();
   // Flat map only: no 3D buildings or tilted view (less GPU work; the overlay stays exact).
   F().Allow3dMode(false, false);
