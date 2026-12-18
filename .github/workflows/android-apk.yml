@@ -3,6 +3,17 @@ name: Android test APK
 on:
   push:
     branches: [main]
+    # Pushes that only touch iOS, the website or notes don't need the Android test.
+    paths-ignore:
+      - "ios/**"
+      - "comaps/ios/**"
+      - "docs/**"
+      - "**.md"
+      - "scripts/*.ps1"
+      - "scripts/build-ios.sh"
+      - "scripts/fetch-comaps-ios.sh"
+      - ".github/workflows/ios.yml"
+      - ".github/workflows/relay-check.yml"
   workflow_dispatch:
     inputs:
       publish:
@@ -12,11 +23,16 @@ on:
 
 permissions:
   contents: write
+  # The emulator jobs fetch this run's APKs as soon as the build uploads them.
+  actions: read
 
 concurrency:
   # Per branch, so a test run on a work branch never waits for (or holds up) main.
-  group: android-apk-${{ github.ref }}
-  cancel-in-progress: false
+  # Pushes to main: a newer push replaces a waiting or running push test (it
+  # tests the same commits and more). Started-by-hand runs (and releases)
+  # are never cancelled.
+  group: android-apk-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   # The offline map engine (CoMaps) takes hours to compile, so it's built
@@ -71,14 +87,16 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
-      - name: Build Rust core for Android + Kotlin bindings
-        run: |
-          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          scripts/build-android.sh
-
+      # Set up Gradle first: it downloads and starts in the background while Rust builds.
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+
+      - name: Build Rust core for Android + Kotlin bindings
+        run: |
+          (cd android && gradle --daemon help -q >/dev/null 2>&1 &)   # warm up the Gradle daemon
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          scripts/build-android.sh
 
       # The second APK is the same app with a higher version number: the
       # emulator test updates to it from inside the app.
@@ -110,25 +128,25 @@ jobs:
           path: orbit-next.apk
           retention-days: 3
 
-  # Separate job on a fresh runner: the Rust Android build uses most of the
+  # Separate jobs on fresh runners: the Rust Android build uses most of the
   # first runner's disk, and the emulator image needs several GB.
+  # They start at the same time as the build (the emulator boots while the app
+  # compiles) and pick up its APKs when they're ready (scripts/ci-wait-apk.sh).
+  # The test is split in two halves on two emulators at once: "tor" downloads
+  # the maps over Tor, "main" is everything else (scripts/android-smoke-test.sh).
   emulator-test:
-    needs: build
+    needs: [sdk-check, sdk-build]
     # Runs although sdk-build was skipped (the map engine was already built).
-    if: always() && needs.build.result == 'success'
+    if: always() && needs.sdk-check.result == 'success' && needs.sdk-build.result != 'failure' && needs.sdk-build.result != 'cancelled'
     runs-on: ubuntu-latest
-    # Includes downloading map files over Tor.
+    # Includes waiting for the build and downloading map files over Tor.
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [main, tor]
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: orbit-test-apk
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: orbit-next-apk
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -143,6 +161,7 @@ jobs:
       # A real onion service in front of the local relay, so the emulator
       # test reaches it over Tor exactly like a phone reaches the Oracle relay.
       - name: Start Tor onion service for the test relay
+        if: matrix.part == 'tor'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq tor
           mkdir -p /tmp/tor-data /tmp/hs && chmod 700 /tmp/tor-data /tmp/hs
@@ -153,17 +172,22 @@ jobs:
 
       - name: Smoke test on an Android emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SMOKE_PART: ${{ matrix.part }}
         with:
           api-level: 34
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: scripts/android-smoke-test.sh orbit-test.apk orbit-next.apk
+          script: |
+            scripts/ci-wait-apk.sh
+            scripts/android-smoke-test.sh orbit-test.apk orbit-next.apk
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-test-run
+          name: android-test-run-${{ matrix.part }}
           path: smoke/
 
       # Screenshots also go to a "test-screenshots" release so they can be
@@ -176,7 +200,14 @@ jobs:
         run: |
           TAG="screens-$(echo "${{ github.ref_name }}" | tr '/' '-')"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --target "${{ github.sha }}" --title "Screenshots: ${{ github.ref_name }}" --notes "Test screenshots from a work branch."
-          for f in smoke/*.png smoke/ui.xml smoke/logcat.txt orbit-test.apk; do [ -f "$f" ] && gh release upload "$TAG" "$f" --clobber; done
+          if [ "${{ matrix.part }}" = tor ]; then
+            # Only its own pictures (step 7): the setup ones are the main half's.
+            [ -f smoke/logcat.txt ] && mv smoke/logcat.txt smoke/logcat-tor.txt
+            FILES="smoke/7*.png smoke/logcat-tor.txt"
+          else
+            FILES="smoke/*.png smoke/ui.xml smoke/logcat.txt orbit-test.apk"
+          fi
+          for f in $FILES; do [ -f "$f" ] && gh release upload "$TAG" "$f" --clobber; done; true
 
       # Only from main: work branches use the step above.
       - name: Publish screenshots
@@ -185,7 +216,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view test-screenshots >/dev/null 2>&1 || gh release create test-screenshots --prerelease --title "Emulator test screenshots" --notes "Latest emulator test screenshots."
-          gh release upload test-screenshots smoke/*.png --clobber
+          if [ "${{ matrix.part }}" = tor ]; then FILES=$(ls smoke/7*.png); else FILES=$(ls smoke/*.png); fi
+          gh release upload test-screenshots $FILES --clobber
 
   release:
     needs: [build, emulator-test]

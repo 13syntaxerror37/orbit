@@ -3,6 +3,11 @@
 # it against a local relay, and checks the app runs, syncs and doesn't crash.
 # Screenshots and logcat go to smoke/.
 set -uxo pipefail
+# SMOKE_PART=main|tor runs half the test, so CI can run both halves on two
+# emulators at once: "tor" sets up the app and downloads maps over Tor
+# (step 7), "main" does everything else. Unset: the whole test, in order.
+PART=${SMOKE_PART:-all}
+part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 APK=$1
 NEXT=${2:-}   # the same app with a higher version number, to test updating
 mkdir -p smoke
@@ -57,6 +62,7 @@ adb shell dumpsys package app.orbit | grep -E "android.permission.(CALL_PHONE|SE
 adb logcat -c
 for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS; do adb shell pm grant app.orbit android.permission.$p; done
 
+if part main; then
 # 0. Setup link: tapping orbit://relay/<address> opens setup with the relay
 #    already filled in, so only a name is needed. Then wipe the app and do
 #    the manual setup below as well.
@@ -95,6 +101,7 @@ for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS; do adb 
 # remove-task"): a splash screen for ever and am start -W never returns.
 # Let the removal finish, and never wait on am start for ever.
 sleep 5
+fi  # end of part main (step 0)
 
 # 1. First launch shows the setup screen.
 launch() { timeout 60 adb shell am start -W -S -n app.orbit/.MainActivity; }
@@ -172,6 +179,7 @@ PY
   sleep 2
 }
 seen() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null; grep -q "$1" smoke/ui.xml; }
+if part main; then
 tapdesc "Settings"
 adb exec-out screencap -p > smoke/4a-safety.png
 seen "Crash detection" || fail "settings page not shown"
@@ -201,6 +209,7 @@ adb exec-out screencap -p > smoke/4d-ok.png
 seen "Are you OK?" && fail "crash alert did not close"
 seen "Your circle was asked" && fail "crash alert did not close"
 adb shell pidof app.orbit || fail "app died during crash alert"
+fi  # end of part main (step 4)
 
 # Helpers for the map checks.
 wait_for() { # wait_for <seconds> <command...>: retry every 10 s
@@ -270,6 +279,7 @@ tapdesc "Center on my location"            # ...and come back
 sleep 2
 adb exec-out screencap -p > smoke/5b-recenter.png
 
+if part main; then
 # 8. A friend in the circle (a scripted second phone on the same relay):
 #    join their circle by invite, see them drive, see their trip on the map,
 #    get their crash alert with the live "unresponsive" timer.
@@ -529,10 +539,12 @@ if [ -n "$NEXT" ]; then
   echo "updated in place: $OLD -> $(vcode)"
 fi
 
+fi  # end of part main (steps 8-11)
+
 # 7. End to end over Tor: an onion service in front of the relay. The app
 #    talks to it only through Arti, like on a real phone, and the map engine
 #    downloads the world map and the map of the area on screen through Tor too.
-if [ -n "${ORBIT_ONION:-}" ]; then
+if [ -n "${ORBIT_ONION:-}" ] && part tor; then
   adb emu geo fix -122.4194 37.7749
   use_relay "$ORBIT_ONION"
   front
@@ -566,6 +578,7 @@ if [ -n "${ORBIT_ONION:-}" ]; then
   adb shell "run-as app.orbit sh -c 'ls -R . 2>/dev/null | grep -c mwm'" | tr -d '\r' | sed 's/^/mwm files in app storage: /'
 fi
 
+if part main; then
 # 10. Location not allowed: a "Fix in Settings" banner opens Orbit's settings page.
 adb shell pm revoke app.orbit android.permission.ACCESS_FINE_LOCATION
 adb shell pm revoke app.orbit android.permission.ACCESS_COARSE_LOCATION
@@ -597,6 +610,8 @@ tap "Fix in Settings"; sleep 3
 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | grep -qi "settings" || fail "banner did not open Settings"
 for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do adb shell pm grant app.orbit android.permission.$p; done
 front
+
+fi  # end of part main (step 10)
 
 adb logcat -d > smoke/logcat.txt
 # Print any crash of our app straight into the CI log.

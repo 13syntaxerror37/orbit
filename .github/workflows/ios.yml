@@ -3,6 +3,22 @@ name: iOS build
 on:
   push:
     branches: [main]
+    # Pushes that only touch Android, the website or notes don't need the iOS test.
+    paths-ignore:
+      - "android/**"
+      - "comaps/patch/**"
+      - "comaps/build-sdk.sh"
+      - "comaps/sdk-key.sh"
+      - "docs/**"
+      - "**.md"
+      - "scripts/*.ps1"
+      - "scripts/android-smoke-test.sh"
+      - "scripts/build-android.sh"
+      - "scripts/ci-wait-apk.sh"
+      - "scripts/update-server.py"
+      - ".github/workflows/android-apk.yml"
+      - ".github/workflows/comaps-sdk.yml"
+      - ".github/workflows/relay-check.yml"
   workflow_dispatch:
 
 permissions:
@@ -66,13 +82,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The simulator takes a minute or two to boot: start it now, so it's
+      # ready by the time the app is built.
+      - name: Start booting a simulator
+        run: |
+          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']))")
+          echo "SIM_DEV=$DEV" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEV" || true
+
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+          targets: aarch64-apple-ios-sim
 
       - uses: Swatinem/rust-cache@v2
 
+      # Only the Apple silicon simulator slice: the one this test runs.
       - name: Build Rust core xcframework + Swift bindings
+        env:
+          ORBIT_IOS_SIM_ONLY: "1"
         run: scripts/build-ios.sh
 
       - name: Fetch the map engine (CoMaps)
@@ -94,15 +121,15 @@ jobs:
           grep -E "error:" build.log | sort -u | head -40 || true
           test "$STATUS" -eq 0
 
-      - name: Build relay for the simulator test
-        run: cargo build -p orbit-relay
+      - name: Build relay and the scripted friend phone for the simulator test
+        run: cargo build -p orbit-relay && cargo build -p orbit-core --example friend --no-default-features
 
       - name: Launch in a simulator, go through setup, create a circle
         run: |
           set -x
           ./target/debug/orbit-relay --listen 127.0.0.1:8080 > relay.log 2>&1 &
-          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']))")
-          xcrun simctl boot "$DEV"
+          DEV=$SIM_DEV   # booting since the start of the job
+          xcrun simctl boot "$DEV" || true
           xcrun simctl bootstatus "$DEV" -b
           APP=$(find ios/build/Build/Products -name 'Orbit.app' -maxdepth 3 | head -1)
           xcrun simctl install "$DEV" "$APP"
@@ -130,9 +157,6 @@ jobs:
           [ -z "${CRASH:-}" ]
           # Fail if the app crashed (no longer running).
           xcrun simctl spawn "$DEV" launchctl list | grep -i "$BID"
-
-      - name: Build the scripted friend phone
-        run: cargo build -p orbit-core --example friend --no-default-features
 
       # End to end on the simulator: the offline map engine draws, join a
       # friend's circle by invite, see their drive as a trip and their crash
