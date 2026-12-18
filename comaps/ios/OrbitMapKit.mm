@@ -25,7 +25,9 @@
 
 #include "editor/osm_editor.hpp"
 #include "indexer/classificator_loader.hpp"
+#include "indexer/map_style.hpp"
 #include "indexer/map_style_reader.hpp"
+#include "platform/settings.hpp"
 #include "map/gps_tracker.hpp"
 #include "storage/country_info_getter.hpp"
 
@@ -137,6 +139,14 @@ static BOOL OrbitProbe()
   pl.SetResourceDir(std::string(resources.UTF8String) + "/");
   pl.SetWritableDirForTests(std::string(storage.UTF8String) + "/");
   pl.SetSettingsDir(std::string(storage.UTF8String) + "/");
+  // The iPhone build defaults to the "walking" style, whose files Orbit doesn't
+  // ship; use the standard style (light/dark), as on Android.
+  {
+    std::string style;
+    if (!settings::Get("MapStyleKeyV1", style) || MapStyleFromSettings(style) != MapStyleDefaultDark)
+      settings::Set("MapStyleKeyV1", MapStyleToString(MapStyleDefaultLight));
+    GetStyleReader().SetCurrentStyle(MapStyleDefaultLight);
+  }
   if (!OrbitProbe())
     return NO;
   g_framework = new Framework();
@@ -351,7 +361,7 @@ static BOOL OrbitProbe()
   p.m_surfaceWidth = size.x;
   p.m_surfaceHeight = size.y;
   p.m_visualScale = dp::VisualScale(163.0 * self.contentScaleFactor);
-  m_skin = std::make_unique<gui::Skin>(gui::ResolveGuiSkinFile("walking"), p.m_visualScale);
+  m_skin = std::make_unique<gui::Skin>(gui::ResolveGuiSkinFile("default"), p.m_visualScale);
   m_skin->Resize(size.x, size.y);
   m_skin->ForEach([&p](gui::EWidget w, gui::Position const & pos) { p.m_widgetsInitInfo[w] = pos; });
 
