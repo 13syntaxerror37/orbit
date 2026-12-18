@@ -39,6 +39,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -341,7 +342,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 UpdateBanner(
-                    Modifier.align(Alignment.TopCenter).statusBarsPadding()
+                    Modifier.zIndex(4f).align(Alignment.TopCenter).statusBarsPadding()
                         .padding(top = (if (problem != null) topPad + 72.dp else topPad) + (if (shown != null) 60.dp else 0.dp), start = 16.dp, end = 16.dp),
                 )
                 // Someone is ringing this phone: say who, with a Dismiss button that stops the sound.
@@ -349,7 +350,8 @@ class MainActivity : ComponentActivity() {
                 ringer?.let { who ->
                     Surface(
                         shape = RoundedCornerShape(19.dp), color = OrbitColors.Sos, shadowElevation = 8.dp,
-                        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding()
+                        // Above the map card and the member sheet, which can reach this high.
+                        modifier = Modifier.zIndex(4f).align(Alignment.TopCenter).statusBarsPadding()
                             .padding(top = if (problem != null) topPad + 72.dp else topPad, start = 16.dp, end = 16.dp).fillMaxWidth(),
                     ) {
                         Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
