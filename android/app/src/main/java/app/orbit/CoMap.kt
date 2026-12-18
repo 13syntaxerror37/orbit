@@ -1,5 +1,6 @@
 package app.orbit
 
+import app.organicmaps.sdk.util.ConnectionState
 import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
@@ -56,7 +57,7 @@ object MapEngine {
         routeOverTor()
         try {
             // The engine asks this about the network before each download.
-            app.organicmaps.sdk.util.ConnectionState.INSTANCE.initialize(app)
+            ConnectionState.INSTANCE.initialize(app)
             val o = OrganicMaps(
                 app, "orbit", app.packageName, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME,
                 "${app.packageName}.maps", NoGps,

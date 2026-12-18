@@ -19,6 +19,14 @@ s = s.replace("""if (PLATFORM_IPHONE)
 assert "if (FALSE)  # Orbit" in s
 open(p, "w").write(s)
 
+# The iOS source list names a file that no longer exists, and leaves out the
+# URL session manager that http_client_apple.mm uses (the Xcode app adds it).
+p = f"{src}/libs/platform/CMakeLists.txt"
+s = open(p).read()
+assert "    http_user_agent_ios.mm\n" in s
+s = s.replace("    http_user_agent_ios.mm\n", "    http_session_manager.mm\n", 1)
+open(p, "w").write(s)
+
 p = f"{src}/libs/platform/http_session_manager.mm"
 s = open(p).read()
 old = "_session = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration]"
